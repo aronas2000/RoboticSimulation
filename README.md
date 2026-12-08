@@ -66,7 +66,7 @@ npm run build
 npm run preview
 ```
 
-The build output is the `dist/` directory. It contains a static website and needs no application server or database. The relative Vite base allows hosting at a subpath, including a GitHub Pages project path. Hosting has not been configured or published by this change.
+The build output is the `dist/` directory. It contains a static website and needs no application server or database. The relative Vite base allows hosting at a subpath, including a GitHub Pages project path. A private hosted copy is available using the browser link above. GitHub source changes do not automatically redeploy that copy.
 
 GitHub Actions runs the engineering tests and production build on pushes and pull requests.
 
