@@ -4,7 +4,11 @@ A browser-based workspace for **robot motion and offline program authoring**, bu
 
 ![The Robotic Simulation motion workspace](docs/workspace.png)
 
-## Run it on your computer
+## Open in your browser
+
+[Open Robotic Simulation](https://robotic-simulation-aron.emanuel-chur-5161.chatgpt.site) — no installation required. The hosted app is private to the owner and may ask you to sign in with ChatGPT. Studies autosave in the current browser; use **Save project** for a portable JSON copy.
+
+## Local development (optional)
 
 Install [Node.js 24 LTS](https://nodejs.org/), then open a terminal in this repository and run:
 
