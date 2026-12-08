@@ -1,0 +1,40 @@
+import { forward, poseFromMatrix } from './robot.js';
+import { validateProject } from './project.js';
+
+const number = value => (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
+const axis = joints => `{${joints.map((q, i) => `A${i + 1} ${number(q)}`).join(', ')}}`;
+const comment = text => text.replace(/[\r\n\t]/g, ' ').replace(/[^\x20-\x7E]/g, '_');
+export function programName(name) {
+  const clean = name.normalize('NFKD').replace(/[^a-zA-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+  return (`RS_${clean || 'STUDY'}`).slice(0, 24);
+}
+
+export function exportKRL(input) {
+  const project = validateProject(input);
+  const name = programName(project.name);
+  const lines = [
+    '&ACCESS RVP', '&REL 1', `DEF ${name}()`,
+    '; DRAFT - GENERIC 6R KINEMATICS, NOT A VALIDATED KUKA MODEL',
+    '; Review axis conventions, robot geometry, tool/base and configuration.',
+    '; Cartesian S/T and external axes are not generated.',
+    '; Simulation timings do not emulate a KUKA controller.',
+    `; Study: ${comment(project.name)}`,
+    'BAS (#INITMOV,0)', '$ADVANCE = 0',
+    `$TOOL = {X 0.000, Y 0.000, Z ${number(project.toolLength)}, A 0.000, B 0.000, C 0.000}`,
+    '$BASE = {X 0.000, Y 0.000, Z 0.000, A 0.000, B 0.000, C 0.000}',
+    'BAS (#VEL_PTP,10)', '; Initial joint position', `PTP ${axis(project.startJoints)}`, '',
+  ];
+  project.targets.forEach((target, i) => {
+    lines.push(`; ${String(i + 1).padStart(2, '0')} ${comment(target.name)}`);
+    if (target.motion === 'PTP') {
+      lines.push(`BAS (#VEL_PTP,${number(target.speed)})`, `PTP ${axis(target.joints)}`);
+    } else {
+      const pose = poseFromMatrix(forward(target.joints, project.toolLength).tcp);
+      const fields = Object.entries(pose).map(([key, value]) => `${key.toUpperCase()} ${number(value)}`).join(', ');
+      lines.push(`$VEL.CP = ${(target.speed / 1000).toFixed(4)}`, `LIN {${fields}}`);
+    }
+    lines.push('');
+  });
+  lines.push('END', '');
+  return { name, filename: `${name}.src`, source: lines.join('\n') };
+}

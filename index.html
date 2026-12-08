@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#142c40" />
+    <meta name="description" content="A browser-based workspace for six-axis robot motion, target teaching and draft KUKA KRL export." />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23142c40'/%3E%3Cpath d='M11 27V17l9-6 9 6v10l-9 5zM11 17l9 6 9-6M20 23v9' fill='none' stroke='%2363d7c6' stroke-width='2.5'/%3E%3C/svg%3E" />
+    <title>Robotic Simulation · Motion Studio</title>
+  </head>
+  <body>
+    <svg class="icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 9 5v9l-9 5-9-5V8l9-5Zm0 10v9M3 8l9 5 9-5M7.5 5.5l9 5"/></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></symbol>
+      <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v3M3 19l3-8h16l-3 8H3Z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8V4Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-robot" viewBox="0 0 24 24"><path d="M4 21h12M7 21v-5l5-5-3-5m0 0 4-3 6 7m-7 1 5 3 3-4m-3 4v4m-2 0h4"/><circle cx="9" cy="6" r="2"/><circle cx="12" cy="11" r="2"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    </svg>
+    <div id="app">
+      <header class="app-header">
+        <div class="brand"><span class="brand-mark"><svg><use href="#i-cube"/></svg></span><div>ROBOTIC<span>SIMULATION</span></div><span class="version-badge">PREVIEW 0.1</span></div>
+        <div class="header-caption">ENGINEER THE MOTION.</div>
+        <button id="help" class="help-button" title="About this prototype" aria-label="About this prototype">?</button>
+      </header>
+      <div class="project-bar">
+        <div class="project-identity"><svg class="icon"><use href="#i-open"/></svg><input id="project-name" aria-label="Study name" maxlength="64" value="Pick &amp; place study"/><span id="save-state" class="save-state">Local study</span></div>
+        <div class="project-actions">
+          <button id="new-demo" class="button quiet"><svg class="icon"><use href="#i-reset"/></svg><span>Demo</span></button>
+          <button id="open-project" class="button"><svg class="icon"><use href="#i-open"/></svg><span>Open</span></button>
+          <button id="save-project" class="button"><svg class="icon"><use href="#i-save"/></svg><span>Save project</span></button>
+          <button id="export-krl" class="button primary"><svg class="icon"><use href="#i-code"/></svg><span>Export KRL</span><span class="button-tag">DRAFT</span></button>
+        </div>
+        <input id="project-file" type="file" accept=".json,application/json" hidden />
+      </div>
+      <main class="workspace">
+        <aside class="scene-panel">
+          <div class="panel-heading"><h2>Workcell</h2><span class="small-label">01</span></div>
+          <div class="scene-root"><svg class="icon"><use href="#i-cube"/></svg><strong>Demo workcell</strong></div>
+          <div class="scene-tree">
+            <label class="tree-row active"><input type="checkbox" id="show-robot" checked/><svg class="icon"><use href="#i-robot"/></svg><span>Generic 6R<small>6 axes · serial robot</small></span></label>
+            <label class="tree-row"><input type="checkbox" id="show-table" checked/><svg class="icon"><use href="#i-cube"/></svg><span>Worktable<small>Reference geometry</small></span></label>
+            <label class="tree-row"><input type="checkbox" id="show-path" checked/><svg class="icon"><use href="#i-target"/></svg><span>Motion path<small>PTP + sampled LIN</small></span></label>
+            <label class="tree-row"><input type="checkbox" id="show-grid" checked/><span class="grid-symbol">▦</span><span>World grid<small>200 mm spacing</small></span></label>
+          </div>
+          <div class="section-rule"></div>
+          <div class="panel-heading"><h2>Tool &amp; frames</h2></div>
+          <div class="frame-card"><span class="frame-dot"></span><div><strong>WORLD</strong><small>Right-handed · Z up</small></div><span class="frame-tag">BASE</span></div>
+          <div class="tool-settings"><label for="tool-length">TCP offset along flange Z</label><div class="unit-input"><input id="tool-length" type="number" min="0" max="500" step="1" value="160"/><span>mm</span></div></div>
+          <button id="set-start" class="button full quiet"><svg class="icon"><use href="#i-target"/></svg>Use current pose as start</button>
+          <div class="scene-bottom"><span class="eyebrow">MODEL NOTE</span><p>Generic mechanism. KUKA-style output uses this model’s coordinates.</p><button id="model-info" class="text-button">View assumptions <svg class="icon"><use href="#i-arrow"/></svg></button></div>
+        </aside>
+        <section class="center-panel" aria-label="Robot simulation workspace">
+          <div id="viewport" class="viewport">
+            <div class="viewport-title"><span class="live-dot"></span><span>3D WORKSPACE</span><span class="viewport-divider"></span><span class="muted">Generic 6R</span></div>
+            <div class="view-controls" aria-label="Camera view"><button id="view-iso" class="selected">ISO</button><button id="view-top">TOP</button><button id="view-front">FRONT</button></div>
+            <div class="viewport-legend"><span><i class="legend-line ptp"></i>PTP</span><span><i class="legend-line lin"></i>LIN</span><span><i class="legend-target"></i>Target</span></div>
+            <div class="viewport-help">Drag to orbit <b>·</b> Right drag to pan <b>·</b> Scroll to zoom</div>
+            <div class="axis-corner"><span class="axis-z">Z ↑</span><span class="axis-x">X</span><span class="axis-y">Y</span></div>
+            <div id="webgl-error" class="webgl-error" hidden>3D rendering is unavailable. Enable WebGL in your browser. You can still edit targets and export the study.</div>
+          </div>
+          <div class="transport">
+            <button id="reset-playback" class="icon-button" aria-label="Reset playback" title="Reset to start"><svg class="icon"><use href="#i-reset"/></svg></button>
+            <button id="play" class="play-button" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button>
+            <span id="playback-time" class="playback-time">00.0 / 00.0</span>
+            <input id="timeline" type="range" min="0" max="1" step="0.001" value="0" aria-label="Simulation timeline"/>
+            <label class="playback-rate">Playback<select id="playback-rate" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+          </div>
+          <section class="operations-panel" aria-label="Motion program">
+            <div class="operations-header"><div class="program-tabs" role="tablist" aria-label="Program view"><button id="targets-tab" class="active" role="tab" aria-selected="true" aria-controls="targets-panel">Motion targets <span id="target-count">8</span></button><button id="code-tab" role="tab" aria-selected="false" aria-controls="code-panel">KRL preview</button></div><div class="target-actions"><button id="target-up" class="icon-button" aria-label="Move target up" title="Move target up">↑</button><button id="target-down" class="icon-button" aria-label="Move target down" title="Move target down">↓</button><button id="delete-target" class="icon-button" aria-label="Delete selected target" title="Delete target"><svg class="icon"><use href="#i-trash"/></svg></button></div></div>
+            <div id="targets-panel" class="target-table-wrap" role="tabpanel" aria-labelledby="targets-tab"><table class="target-table"><thead><tr><th class="number-col">#</th><th>Target name</th><th>Motion</th><th>Speed</th><th>TCP · mm</th><th></th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-state" hidden>Jog the robot, then select Teach target to start a program.</div></div>
+            <div id="code-panel" class="code-panel" role="tabpanel" aria-labelledby="code-tab" hidden><div class="code-caption">Draft KRL · Generic model · Controller verification required</div><pre id="krl-preview" tabindex="0"></pre></div>
+          </section>
+        </section>
+        <aside class="jog-panel">
+          <div class="panel-heading"><h2>Robot control</h2><span class="control-status">SIM</span></div>
+          <div class="control-tabs" role="tablist" aria-label="Jog mode"><button id="joints-tab" role="tab" aria-selected="true" aria-controls="joints-control" class="active">Joint jog</button><button id="tcp-tab" role="tab" aria-selected="false" aria-controls="tcp-control">TCP jog</button></div>
+          <div id="joints-control" role="tabpanel" aria-labelledby="joints-tab"><div class="control-caption">JOINT POSITION <span>DEG</span></div><div id="joint-inputs"></div></div>
+          <div id="tcp-control" role="tabpanel" aria-labelledby="tcp-tab" hidden><div class="control-caption">WORLD FRAME <span>MM / DEG</span></div><div id="tcp-inputs" class="tcp-inputs"></div><p class="orientation-note">ABC = Rz(A) · Ry(B) · Rx(C)</p><button id="apply-tcp" class="button full">Solve &amp; move TCP <svg class="icon"><use href="#i-arrow"/></svg></button><div class="cartesian-step"><label for="jog-step">World jog step</label><select id="jog-step"><option value="1">1 mm</option><option value="10" selected>10 mm</option><option value="50">50 mm</option></select></div><div class="cartesian-buttons" id="cartesian-buttons"></div></div>
+          <div class="jog-actions"><button id="home" class="button full"><svg class="icon"><use href="#i-home"/></svg>Go to home pose</button><button id="teach-target" class="button primary full"><svg class="icon"><use href="#i-plus"/></svg>Teach target <kbd>T</kbd></button><button id="update-target" class="text-button full">Update selected target with current pose</button></div>
+          <div class="tcp-readout"><div class="control-caption">LIVE TOOL CENTER POINT <span>MM</span></div><div class="xyz-readout"><div><span>X</span><strong id="live-x">0.0</strong></div><div><span>Y</span><strong id="live-y">0.0</strong></div><div><span>Z</span><strong id="live-z">0.0</strong></div></div><div class="abc-readout"><span>A <b id="live-a">0.0°</b></span><span>B <b id="live-b">0.0°</b></span><span>C <b id="live-c">0.0°</b></span></div></div>
+          <div id="solver-status" class="solver-status"><span class="status-dot"></span><span>Joint limits OK</span></div>
+        </aside>
+      </main>
+      <footer class="status-bar"><span id="program-status"><span class="status-dot"></span>Motion program ready</span><span>Kinematics only · No collision checking</span><span>mm / degrees <b>·</b> Z up</span></footer>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="about-dialog"><form method="dialog"><button class="dialog-close" aria-label="Close">×</button><span class="eyebrow">ROBOTIC SIMULATION / 0.1</span><h1>A workspace for robot motion.</h1><p>Jog a generic six-axis robot, teach targets, compose PTP and LIN moves, and export a draft KUKA-style program.</p><h3>How this model works</h3><ul><li>Generic geometry, joint axes and limits. This is not a KUKA robot model.</li><li>World coordinates use Z up. Distances are in millimeters, angles in degrees. ABC uses Rz(A) · Ry(B) · Rx(C).</li><li>PTP interpolates joint angles. LIN samples a straight TCP path with quaternion orientation interpolation and numerical IK.</li><li>Timing uses nominal joint speeds and smooth ramps. It does not emulate a controller, blending or acceleration limits.</li><li>Collision checking, external axes, calibration and KUKA S/T configuration are not implemented.</li></ul><h3>Your study</h3><p>Targets and settings autosave in this browser when storage is available. Save project downloads a portable JSON file. KRL export is a draft for engineering review.</p><div class="shortcut-row"><span><kbd>Space</kbd> Play / pause</span><span><kbd>T</kbd> Teach target</span><span><kbd>F</kbd> Fit view</span></div><button class="button primary full">Back to workspace</button></form></dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
