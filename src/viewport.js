@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { forward } from './robot.js';
+import { forward, matrixFromPose } from './robot.js';
+import { GENERIC } from './models.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { parseGLB, fromBase64, listNodes } from './geometry.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -9,9 +12,10 @@ const material = (color, metalness = 0.15, roughness = 0.55) => new THREE.MeshSt
 export class Viewport {
   constructor(element, onSelect) {
     this.element = element;
+    this.model=GENERIC;this.assets=new Map();this.linkGroups=[];this.onObjectSelect=()=>{};
     this.onSelect = onSelect;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#edf1f5');
+    this.scene.background = new THREE.Color('#ffffff');
     this.scene.fog = new THREE.Fog('#edf1f5', 6, 13);
     this.camera = new THREE.PerspectiveCamera(37, 1, 0.02, 40);
     this.camera.up.copy(Z);
@@ -26,7 +30,7 @@ export class Viewport {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.minDistance = 0.7;
-    this.controls.maxDistance = 9;
+    this.controls.maxDistance = 5000;
     this.controls.maxPolarAngle = Math.PI / 2 + 0.05;
     this.fit();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x75869a, 2.6));
@@ -43,7 +47,7 @@ export class Viewport {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), material('#e7edf2', 0, 0.95));
     floor.position.z = -0.014;
     floor.receiveShadow = true;
-    this.scene.add(floor);
+    this.scene.add(floor);this.floor=floor;floor.visible=false;
     this.grid = new THREE.GridHelper(12, 60, '#b4c3d2', '#d4dde5');
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.z = -0.009;
@@ -84,6 +88,10 @@ export class Viewport {
       ray.setFromCamera(pointer, this.camera);
       const hit = ray.intersectObjects(this.markers.children)[0];
       if (hit) this.onSelect(hit.object.userData.targetId);
+      else {
+        const hit=ray.intersectObjects([...this.assets.values()].filter(x=>x.asset.visible).map(x=>x.wrapper),true).find(x=>x.object.isMesh&&x.object.visible);
+        if(hit){let node=hit.object;while(node&&!node.userData.assetPath)node=node.parent;if(node)this.onObjectSelect(node.userData.assetId,node.userData.assetPath);}
+      }
     });
   }
 
@@ -146,7 +154,9 @@ export class Viewport {
   }
 
   update(joints, toolLength) {
-    const fk = forward(joints, toolLength);
+    this.lastJoints=[...joints];this.lastToolLength=toolLength;
+    const fk=forward(joints,toolLength,this.model);
+    if(this.model.id==='generic-6r-v1') {
     fk.frames.forEach((frame, i) => this.jointHousings[i].matrix.copy(frame.matrix));
     const points = [...fk.frames.map(f => f.origin), new THREE.Vector3().setFromMatrixPosition(fk.flange)];
     this.links.forEach((link, i) => {
@@ -156,6 +166,11 @@ export class Viewport {
       link.quaternion.setFromUnitVectors(Y, direction.clone().normalize());
       link.scale.set(radius, direction.length(), radius);
     });
+    } else if(this.linkGroups.length) {
+      this.linkGroups[0].matrix.identity();
+      fk.frames.forEach((frame,i)=>this.linkGroups[i+1].matrix.copy(frame.matrix));
+    }
+    this.applyBindings(fk);
     this.tool.matrix.copy(fk.flange);
     const length = toolLength / 1000;
     this.toolShaft.scale.y = Math.max(0.001, length - 0.04);
@@ -186,7 +201,7 @@ export class Viewport {
     targets.forEach(target => {
       const selected = target.id === selectedId;
       const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#e67b32' : '#0c8d88', depthTest: false }));
-      marker.position.copy(forward(target.joints, toolLength).position);
+      marker.position.copy(forward(target.joints, toolLength, this.model).position);
       marker.userData.targetId = target.id;
       marker.renderOrder = 2;
       this.markers.add(marker);
@@ -194,10 +209,108 @@ export class Viewport {
   }
 
   fit(view = 'iso') {
-    this.controls.target.set(0.6, 0, 0.57);
-    const positions = { iso: [2.7, -3.6, 2.8], top: [0.6, -0.01, 5.3], front: [0.6, -4.9, 0.8] };
-    this.camera.position.set(...positions[view]);
+    const bounds=new THREE.Box3();
+    if(this.robot?.visible)bounds.expandByObject(this.robot);
+    for(const entry of this.assets.values())if(entry.asset.visible)bounds.expandByObject(entry.wrapper);
+    if(bounds.isEmpty())bounds.set(new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(2,1,2));
+    const center=bounds.getCenter(new THREE.Vector3());
+    const size=bounds.getSize(new THREE.Vector3());
+    const radius=Math.max(size.length()/2,.5);
+    const distance=radius/Math.sin(THREE.MathUtils.degToRad(this.camera.fov/2))/Math.min(1,this.camera.aspect)*1.12;
+    this.controls.target.copy(center);
+    const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],front:[0,-1,.0001]};
+    this.camera.position.copy(center).add(new THREE.Vector3(...directions[view]).normalize().multiplyScalar(distance));
+    this.camera.near=Math.max(.001,distance/10000);this.camera.far=Math.max(40,distance*20);this.camera.updateProjectionMatrix();
     this.controls.update();
+  }
+
+  async setModel(model) {
+    this.model=model;
+    for(const child of [...this.robot.children])if(child!==this.tool){child.traverse(o=>o.geometry?.dispose());this.robot.remove(child);}
+    this.linkGroups=[];
+    if(model.id==='generic-6r-v1') {
+      this.robot.remove(this.tool);this.buildRobot();this.robot.visible=true;
+    } else if(model.visual==='kuka-kr60-ha') {
+      this.robot.visible=true;
+      const groups=Array.from({length:7},()=>{const group=new THREE.Group();group.matrixAutoUpdate=false;this.robot.add(group);return group;});
+      this.linkGroups=groups;
+      await Promise.all(groups.map(async(group,i)=>{
+        const geometry=await new STLLoader().loadAsync(new URL(`models/kuka-kr60-ha/${i?'link_'+i:'base_link'}.stl`,document.baseURI).href);
+        if(this.model!==model){geometry.dispose();return;}
+        this.mesh(geometry,i===0?this.dark:this.orange,group);
+      }));
+    } else this.robot.visible=false;
+    if(this.lastJoints?.length===model.joints.length)this.update(this.lastJoints,this.lastToolLength);
+  }
+
+  async addAsset(asset,scene) {
+    if(this.assets.has(asset.id))return;
+    scene=scene??await parseGLB(fromBase64(asset.base64));
+    const wrapper=new THREE.Group();wrapper.name=asset.name;wrapper.add(scene);this.scene.add(wrapper);
+    const nodes=listNodes(scene);nodes.forEach(n=>{n.object.userData.assetId=asset.id;n.object.userData.assetPath=n.path;n.original=n.object.matrix.clone();});
+    const entry={asset,wrapper,scene,nodes};this.assets.set(asset.id,entry);this.placeAsset(asset.id);return entry;
+  }
+
+  placement(asset) {
+    const [x,y,z]=asset.position,[a,b,c]=asset.rotation;
+    return matrixFromPose({x,y,z,a,b,c}).multiply(new THREE.Matrix4().makeRotationX(asset.upAxis==='Y'?Math.PI/2:0));
+  }
+
+  placeAsset(id) {
+    const entry=this.assets.get(id);if(!entry)return;
+    const {asset,wrapper}=entry;wrapper.matrixAutoUpdate=false;
+    const unit={m:1,mm:.001,in:.0254}[asset.units];
+    wrapper.matrix.copy(this.placement(asset)).scale(new THREE.Vector3(unit,unit,unit));
+    wrapper.visible=asset.visible;
+    entry.nodes.forEach(n=>{n.object.visible=!asset.hiddenNodes.includes(n.path);});
+    wrapper.updateMatrixWorld(true);
+    if(this.lastJoints?.length===this.model.joints.length)this.applyBindings(forward(this.lastJoints,this.lastToolLength,this.model));
+  }
+
+  removeAsset(id) {
+    const entry=this.assets.get(id);if(!entry)return;
+    entry.wrapper.traverse(o=>{o.geometry?.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose();});
+    this.scene.remove(entry.wrapper);this.assets.delete(id);
+    if(this.selection){this.scene.remove(this.selection);this.selection=null;}
+  }
+
+  resetAssetPose(id) {
+    const entry=this.assets.get(id);if(!entry)return;
+    entry.nodes.forEach(n=>{n.object.matrix.copy(n.original);n.object.matrix.decompose(n.object.position,n.object.quaternion,n.object.scale);n.object.matrixAutoUpdate=true;});
+    entry.wrapper.updateMatrixWorld(true);
+  }
+
+  bindModel(model) {
+    const entry=this.assets.get(model.assetId);if(!entry)return;
+    this.resetAssetPose(model.assetId);
+    const inversePlacement=this.placement(entry.asset).invert();
+    model.bindings=(model.bindings??[]).map(binding=>{
+      const node=entry.nodes.find(n=>n.path===binding.path);if(!node)throw new Error('A bound component was not found.');
+      return {...binding,reference:node.object.matrixWorld.clone().premultiply(inversePlacement).toArray()};
+    });
+  }
+
+  applyBindings(fk) {
+    const entry=this.assets.get(this.model.assetId);if(!entry||!this.model.bindings?.length)return;
+    const rest=forward(this.model.home,0,this.model);
+    const placement=this.placement(entry.asset);
+    const bindings=[...this.model.bindings].sort((a,b)=>a.path.split('/').length-b.path.split('/').length);
+    entry.wrapper.updateMatrixWorld(true);
+    for(const binding of bindings) {
+      const node=entry.nodes.find(n=>n.path===binding.path)?.object;if(!node)continue;
+      const delta=placement.clone().invert().multiply(fk.frames[binding.joint].matrix).multiply(rest.frames[binding.joint].matrix.clone().invert()).multiply(placement);
+      const wanted=placement.clone().multiply(delta).multiply(new THREE.Matrix4().fromArray(binding.reference));
+      node.matrixAutoUpdate=false;
+      node.matrix.copy(node.parent.matrixWorld.clone().invert().multiply(wanted));
+      node.updateMatrixWorld(true);
+    }
+    this.selection?.update();
+  }
+
+  selectObject(id,path) {
+    if(this.selection){this.scene.remove(this.selection);this.selection.geometry.dispose();this.selection.material.dispose();this.selection=null;}
+    const entry=this.assets.get(id);const object=path?entry?.nodes.find(n=>n.path===path)?.object:entry?.wrapper;
+    if(object){this.selection=new THREE.BoxHelper(object,'#eca630');this.scene.add(this.selection);}
   }
 
   resize() {

@@ -1,65 +1,71 @@
-# Engineering notes
+# Engineering notes — research build 0.2
 
-## Generic 6R model
+## Components
 
-This model was created for the prototype. It is not derived from a manufacturer robot definition or a Process Simulate robot library.
+| Module | Responsibility |
+|---|---|
+| `models.js`, `robot.js` | Definitions, FK, seeded damped least-squares IK, ABC transforms |
+| `motion.js` | PTP and sampled LIN compilation/playback |
+| `geometry.js`, `jt-worker.js` | File decoding, GLB/STL conversion, local Web Worker boundary |
+| `jt-kinematics.js` | Supported JT modeling XML → joint graph |
+| `viewport.js` | Robot link meshes, imported object hierarchy, placement and articulated bindings |
+| `kinematics-editor.js` | Definition editing, link association and review |
+| `project.js`, `storage.js` | Versioned studies, validation, portable files and IndexedDB |
+| `krl.js` | Draft six-axis KUKA-style postprocessor |
 
-Each joint applies the listed translation in its parent's frame, followed by rotation about its local axis. Lengths below are millimeters and joint values are degrees.
+## KR 60 HA definition
 
-| Joint | Parent-frame offset X/Y/Z | Local axis | Limits |
-|---|---|---|---|
-| A1 | 0 / 0 / 320 | Z | −170 … 170 |
-| A2 | 120 / 0 / 200 | Y | −125 … 35 |
-| A3 | 620 / 0 / 0 | Y | −120 … 155 |
-| A4 | 540 / 0 / 0 | X | −185 … 185 |
-| A5 | 100 / 0 / 0 | Y | −120 … 120 |
-| A6 | 100 / 0 / 0 | X | −350 … 350 |
+Source: `isys-vision/kuka_experimental`, revision `a4d1b812698378b1f9992651085d409b5de4c6ac`, `kuka_kr60_support`. This is an experimental contribution associated with ROS-Industrial PR 167, not a controller-certified model. Meshes and the source definition are retained with their license in `public/models/kuka-kr60-ha/`.
 
-The final wrist transform is translated 80 mm along local X and rotated +90° about local Y to define a flange whose Z points outward. The TCP is translated along flange Z, initially 160 mm. The initial home pose is `[0, -70, 80, 0, 80, 0]`.
+Translations precede local-axis rotation. Distances below are meters; angles and rates are degrees / degrees per second.
 
-The orange robot and gripper are procedural visualization geometry. The table and workpiece are reference meshes; none participate in collision or rigid-body physics.
+| Axis | Parent translation | Local axis | Range | Rate |
+|---|---|---|---|---|
+| A1 | 0, 0, 0 | 0, 0, −1 | −185 … 185 | 128 |
+| A2 | .350, 0, .815 | 0, 1, 0 | −135 … 35 | 102 |
+| A3 | .850, 0, 0 | 0, 1, 0 | −120 … 158 | 128 |
+| A4 | .465, 0, .145 | −1, 0, 0 | −350 … 350 | 260 |
+| A5 | .355, 0, 0 | 0, 1, 0 | −119 … 119 | 245 |
+| A6 | .170, 0, 0 | −1, 0, 0 | −350 … 350 | 322 |
 
-## Inverse kinematics
+The tool frame rotates +90° about wrist Y. The reference home is `[0, -90, 90, 0, 0, 0]`. The mesh origin/axis conventions are taken from the source definition; joint inertias are not used. The original xacro contains redundant tool0 joints; this application uses only the single documented tool-frame transform and does not instantiate that redundant XML graph.
 
-The solver uses an analytic geometric Jacobian and damped least squares. Translation error is in meters, orientation error is a world-space axis-angle rotation vector in radians, and rotational rows are weighted by 0.35. Steps are limited and clamped to joint limits.
+## General mechanisms
 
-Convergence requires less than 0.04 mm position error and 0.0004 rad orientation error. The seed is the current joint pose; the solver does not enumerate all possible inverse branches. A failed solve preserves the original pose. "No solution found" describes this seeded numerical solve and is not a mathematical proof of global unreachability.
+Definitions allow 1–12 joints, revolute or prismatic, with an earlier parent or the base as parent. Revolute values are degrees; prismatic values are millimeters. Relative-frame definitions use parent-frame translations. Imported modeling definitions use axes/pivots in the geometry reference pose and product-of-exponentials transforms relative to that pose.
 
-## Motion and time
+FK supports a tree. The terminal flange chain defines the TCP for IK. Joints outside that chain, and IK-locked joints, have zero columns in the solver Jacobian. IK solves a 6×6 damped normal system and maps the result back to the active joint columns; it does not enumerate branches or prove global unreachability.
 
-PTP uses a smoothstep time law over joint angles. The nominal maximum joint rate is 100 deg/s multiplied by the target's PTP percentage. Duration accounts for smoothstep's peak-to-average velocity ratio of 1.5.
+Imported component bindings retain each component's reference world transform relative to the device placement. At each update, joint deltas are applied parent-first and converted back into the actual scene parent's local coordinates. This avoids double-applying a moving ancestor to a separately bound child. The tests exercise a nested revolute/prismatic device with a translated base.
 
-LIN interpolates world position and uses quaternion slerp for tool orientation. Each intermediate IK solve uses the preceding solution as its seed. Samples are spaced by at most 8 mm of translational path / 0.025 rad of orientation change. A failed solve or a jump greater than 25° between adjacent samples rejects the program. Playback interpolates joints between samples; the resulting TCP path is approximate.
+Closed loops, cranks, functional dependencies, followers, variable limits and multiple independently selected tool chains require further work. Unsupported loop/function metadata is rejected rather than approximated as independent motion.
 
-LIN time accounts for requested TCP speed, a nominal 45 deg/s orientation rate and the nominal 100 deg/s joint rate. The common smoothstep time law stops at every target. There is no blending, controller acceleration model or payload model. Do not treat the displayed duration as a controller cycle-time prediction.
+## JT pipeline
 
-The supplied demo is checked numerically for sub-0.2 mm Cartesian deviation and sub-0.001 rad orientation deviation along LIN playback. That tolerance is tested for the supplied demo, not guaranteed for arbitrary user-authored paths.
+The JT reader is compiled from the pinned FerroJT source to `wasm32-unknown-unknown`. It has no JavaScript, WASI or network imports. A Web Worker receives the input bytes, decodes an unfiltered finest-LOD model and returns a GLB plus metadata. The worker is terminated after each request or a 60-second timeout. Geometry data remains in the user's browser.
 
-## KRL output contract
+The local vendor changes preserve source node IDs/classes and node metadata in GLB extras. These preserve identity for research and future mapping; JT scene object IDs must not be assumed to equal PS kinematic link keys.
 
-The `.src` postprocessor emits:
+A supported `TxKinModelingBuffer` exposes joint type, two axis endpoints, parent/child link keys, ranges, maximum rates, locks and reference/home values. Revolute values are converted from radians to degrees. The two endpoints define the axis direction. Named kinematic group candidates may be proposed for binding; their association is not a verified universal mapping.
 
-- A sanitized `RS_...` program name, limited to 24 ASCII characters.
-- A prominent generic-model/draft comment header.
-- `BAS (#INITMOV,0)`, exact-stop advance behavior, and explicit tool/base frames.
-- An initial joint PTP to the saved program start pose.
-- Joint-coordinate PTP targets, with `BAS (#VEL_PTP,...)`.
-- Cartesian LIN targets, converting UI millimeters/second to `$VEL.CP` meters/second.
+The application does not deserialize the proprietary technological buffers or infer calibration/controller transforms from them. A flange seed derived from the final joint is provisional and must be checked or edited. JT geometry may be authored in a pose that differs from the stored home definition. This is an explicit validation item.
 
-Tool position is `(0, 0, toolLength)` in flange coordinates; base is world identity. The postprocessor does not generate status/turn (S/T), external axes, gripper IO, inline forms, robot-specific configuration or a `.dat` file. Generic joint conventions are not KUKA axis conventions. The generated source has not been compiled or executed on a KUKA controller.
+External part references without embedded children and zero-decoded-mesh results are rejected. General JT codec coverage, partially decoded content and difficult product structures need a broader fixture corpus. B-Rep-only files are not tessellated.
 
-## Persistence
+## Motion / KRL
 
-Version 1 JSON contains the model ID, study name, tool length, initial/current joint positions, and ordered targets with stable IDs, names, motion types, speeds and joint poses. Input validation rejects unknown model/schema versions, nonfinite values, duplicate/empty IDs, invalid motions/speeds, more than 500 targets and out-of-limit joint angles. The UI limits imported files to 2 MB. Invalid imports leave the current study unchanged.
+PTP uses joint interpolation and smoothstep timing, with the model's nominal joint rates scaled by PTP percent. LIN samples Cartesian translation and quaternion orientation, solves IK from the preceding solution and interpolates between solved samples. Sampling intervals are at most 8 mm / .025 rad. A failed solve or a large adjacent joint jump rejects that program.
 
-Imported strings are displayed as text or HTML-escaped. KRL comments are flattened to one ASCII line; program names are sanitized. There are no backend endpoints, telemetry or robot connections. Installed dependencies are bundled into the static build.
+Timings are estimates, not controller predictions. No blending, payload dynamics or controller acceleration model is included. KRL export is limited to six revolute axes; other devices remain usable for simulation. S/T values and external axes are not generated.
 
-## Recommended next work
+## Persistence and validation
 
-1. Select an actual KUKA robot/controller combination and obtain its legitimate kinematic definition, link meshes, joint conventions and limits.
-2. Validate FK, IK branches and tool/base transforms against known controller or Process Simulate poses.
-3. Add robust mesh collision checking, including self-collision and motion-segment checks.
-4. Implement KUKA configuration handling and a controller-tested postprocessor.
-5. Add controller-specific motion constraints and IO/process operations.
+Version 2 studies embed imported GLB bytes as base64 along with geometry placement/visibility and the complete mechanism definition. IndexedDB is used for browser autosave. Version 1 studies are migrated without replacing their original generic kinematics.
 
-The FK/IK, motion compilation, rendering and postprocessor modules are separate so those features can be introduced without replacing the workspace.
+Files are size-limited and scalar/graph/geometry metadata is validated. Invalid study imports are validated and decoded before replacing the current study. Text is displayed through text nodes or escaping. JSON study files can be large because they contain the imported geometry; portable files are intended for research cells, not arbitrarily large production plants.
+
+## Verification
+
+Engineering tests cover original generic-model behavior, source KR 60 HA dimensions and signs, STL mesh validity, seeded IK, revolute/prismatic metadata import, invalid graph rejection, portable studies, nested link transformations and standalone WASM error handling. An optional local fixture test exercises a provided JT through WASM and the GLB scene loader; private fixtures are not committed.
+
+The managed browser was used to inspect the ribbon/docks and exercise direct joint entry, teaching, playback, JT import, detected joint review and study save/reopen. That preview browser could not create a WebGL context. GPU rendering of this revision therefore remains unverified in that environment, even though decoded mesh and articulated-transform tests pass.

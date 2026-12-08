@@ -1,0 +1,4 @@
+const DB='robotic-simulation-studies',KEY='current';
+function database(){return new Promise((resolve,reject)=>{const request=indexedDB.open(DB,1);request.onupgradeneeded=()=>request.result.createObjectStore('studies');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
+export async function saveStudy(text){const db=await database();try{await new Promise((resolve,reject)=>{const transaction=db.transaction('studies','readwrite');transaction.objectStore('studies').put(text,KEY);transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error);});}finally{db.close();}}
+export async function loadStudy(){const db=await database();try{return await new Promise((resolve,reject)=>{const request=db.transaction('studies').objectStore('studies').get(KEY);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}finally{db.close();}}

@@ -1,36 +1,40 @@
 import { Matrix4, Quaternion, Vector3, MathUtils } from 'three';
+import { GENERIC } from './models.js';
 
 const { degToRad, radToDeg, clamp } = MathUtils;
-export const MODEL_ID = 'generic-6r-v1';
-export const JOINTS = [
-  { name: 'A1', label: 'Base', axis: [0, 0, 1], offset: [0, 0, 0.32], min: -170, max: 170 },
-  { name: 'A2', label: 'Shoulder', axis: [0, 1, 0], offset: [0.12, 0, 0.2], min: -125, max: 35 },
-  { name: 'A3', label: 'Elbow', axis: [0, 1, 0], offset: [0.62, 0, 0], min: -120, max: 155 },
-  { name: 'A4', label: 'Forearm', axis: [1, 0, 0], offset: [0.54, 0, 0], min: -185, max: 185 },
-  { name: 'A5', label: 'Wrist bend', axis: [0, 1, 0], offset: [0.1, 0, 0], min: -120, max: 120 },
-  { name: 'A6', label: 'Wrist roll', axis: [1, 0, 0], offset: [0.1, 0, 0], min: -350, max: 350 },
-];
-export const HOME = [0, -70, 80, 0, 80, 0];
+export const MODEL_ID = GENERIC.id;
+export const JOINTS = GENERIC.joints;
+export const HOME = GENERIC.home;
 
-// Right-handed world: Z up. Distances are meters; joint values are degrees.
-// The flange's local Z points out of the wrist. This is a generic mechanism,
-// not a calibrated KUKA robot or a manufacturer axis-sign convention.
-export function forward(joints, toolLength = 160) {
-  const matrix = new Matrix4();
+export function forward(joints, toolLength = 160, model = GENERIC) {
   const frames = [];
-  for (let i = 0; i < 6; i++) {
-    const joint = JOINTS[i];
-    matrix.multiply(new Matrix4().makeTranslation(...joint.offset));
-    const origin = new Vector3().setFromMatrixPosition(matrix);
-    const axis = new Vector3(...joint.axis).transformDirection(matrix);
-    matrix.multiply(new Matrix4().makeRotationAxis(new Vector3(...joint.axis), degToRad(joints[i])));
-    frames.push({ origin, axis, matrix: matrix.clone() });
+  for(let i=0;i<model.joints.length;i++) {
+    const joint=model.joints[i], parent=joint.parent??i-1;
+    const matrix=parent<0 ? (model.baseMatrix?new Matrix4().fromArray(model.baseMatrix):new Matrix4()) : frames[parent].matrix.clone();
+    const amount=joint.type==='prismatic' ? joints[i]/1000 : degToRad(joints[i]);
+    let origin,axis;
+    if(model.space) {
+      origin=new Vector3(...joint.offset).applyMatrix4(matrix);
+      axis=new Vector3(...joint.axis).transformDirection(matrix);
+      const delta=joint.type==='prismatic' ? (joints[i]-model.home[i])/1000 : degToRad(joints[i]-model.home[i]);
+      matrix.multiply(new Matrix4().makeTranslation(...joint.offset));
+      matrix.multiply(joint.type==='prismatic' ? new Matrix4().makeTranslation(...joint.axis.map(x=>x*delta)) : new Matrix4().makeRotationAxis(new Vector3(...joint.axis),delta));
+      matrix.multiply(new Matrix4().makeTranslation(...joint.offset.map(x=>-x)));
+    } else {
+      matrix.multiply(new Matrix4().makeTranslation(...joint.offset));
+      origin=new Vector3().setFromMatrixPosition(matrix);
+      axis=new Vector3(...joint.axis).transformDirection(matrix);
+      matrix.multiply(joint.type==='prismatic' ? new Matrix4().makeTranslation(...joint.axis.map(x=>x*amount)) : new Matrix4().makeRotationAxis(new Vector3(...joint.axis),amount));
+    }
+    frames.push({origin,axis,matrix});
   }
-  const flange = matrix.clone()
-    .multiply(new Matrix4().makeTranslation(0.08, 0, 0))
-    .multiply(new Matrix4().makeRotationY(Math.PI / 2));
-  const tcp = flange.clone().multiply(new Matrix4().makeTranslation(0, 0, toolLength / 1000));
-  return { frames, flange, tcp, position: new Vector3().setFromMatrixPosition(tcp) };
+  const flange=frames[model.flangeParent??frames.length-1].matrix.clone()
+    .multiply(new Matrix4().makeTranslation(...model.flangeOffset))
+    .multiply(new Matrix4().makeRotationZ(degToRad(model.flangeABC[0])))
+    .multiply(new Matrix4().makeRotationY(degToRad(model.flangeABC[1])))
+    .multiply(new Matrix4().makeRotationX(degToRad(model.flangeABC[2])));
+  const tcp=flange.clone().multiply(new Matrix4().makeTranslation(0,0,toolLength/1000));
+  return {frames,flange,tcp,position:new Vector3().setFromMatrixPosition(tcp)};
 }
 
 // KUKA-style ABC: Rz(A) * Ry(B) * Rx(C), angles in degrees.
@@ -76,13 +80,13 @@ function solveLinear(a, b) {
   return rows.map(row => row[6]);
 }
 
-export function inverse(target, seed, toolLength = 160) {
+export function inverse(target, seed, toolLength = 160, model = GENERIC) {
   const joints = [...seed];
   const wanted = new Vector3().setFromMatrixPosition(target);
   let positionError = Infinity;
   let angleError = Infinity;
   for (let iteration = 0; iteration < 220; iteration++) {
-    const fk = forward(joints, toolLength);
+    const fk = forward(joints, toolLength, model);
     const dp = wanted.clone().sub(fk.position);
     const dr = orientationError(target, fk.tcp);
     positionError = dp.length();
@@ -90,17 +94,21 @@ export function inverse(target, seed, toolLength = 160) {
     if (positionError < 0.00004 && angleError < 0.0004) return { ok: true, joints, positionError, angleError };
     const weight = 0.35;
     const error = [...dp.toArray(), ...dr.multiplyScalar(weight).toArray()];
-    const columns = fk.frames.map(frame => [
-      ...frame.axis.clone().cross(fk.position.clone().sub(frame.origin)).toArray(),
-      ...frame.axis.clone().multiplyScalar(weight).toArray(),
-    ]);
-    const normal = columns.map((ci, i) => columns.map((cj, j) =>
-      ci.reduce((sum, v, k) => sum + v * cj[k], 0) + (i === j ? 0.00012 : 0)));
-    const rhs = columns.map(column => column.reduce((sum, v, k) => sum + v * error[k], 0));
-    const step = solveLinear(normal, rhs);
-    if (!step) break;
-    const scale = Math.min(1, 0.14 / Math.max(...step.map(Math.abs), 1e-9));
-    for (let i = 0; i < 6; i++) joints[i] = clamp(joints[i] + radToDeg(step[i] * scale), JOINTS[i].min, JOINTS[i].max);
+    const ancestors=new Set();
+    let ancestor=model.flangeParent??model.joints.length-1;
+    while(ancestor>=0){ancestors.add(ancestor);ancestor=model.joints[ancestor].parent??ancestor-1;}
+    const columns=fk.frames.map((frame,i)=> {
+      if(!ancestors.has(i)||model.joints[i].locked)return [0,0,0,0,0,0];
+      return model.joints[i].type==='prismatic' ? [...frame.axis.toArray(),0,0,0] : [
+        ...frame.axis.clone().cross(fk.position.clone().sub(frame.origin)).toArray(),
+        ...frame.axis.clone().multiplyScalar(weight).toArray(),
+      ];
+    });
+    const normal=Array.from({length:6},(_,i)=>Array.from({length:6},(_,j)=>columns.reduce((sum,c)=>sum+c[i]*c[j],0)+(i===j?0.00012:0)));
+    const y=solveLinear(normal,error);if(!y)break;
+    const step=columns.map(c=>c.reduce((sum,v,k)=>sum+v*y[k],0));
+    const scale=Math.min(1,.14/Math.max(...step.map(Math.abs),1e-9));
+    for(let i=0;i<joints.length;i++)joints[i]=clamp(joints[i]+(model.joints[i].type==='prismatic'?step[i]*1000:radToDeg(step[i]))*scale,model.joints[i].min,model.joints[i].max);
   }
   return { ok: false, joints: [...seed], positionError, angleError };
 }

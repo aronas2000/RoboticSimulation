@@ -1,91 +1,62 @@
-# Robotic Simulation
+# Robotic Simulation — Research Workspace
 
-A browser-based workspace for **robot motion and offline program authoring**, built with HTML, CSS, JavaScript and Three.js. The initial robot is a generic six-axis mechanism; KUKA-style KRL is exported as a draft.
+[Open the browser application](https://robotic-simulation-aron.emanuel-chur-5161.chatgpt.site) — no local installation required. The hosted copy is private to the owner and may require ChatGPT sign-in. GitHub changes do not automatically redeploy it.
 
-![The Robotic Simulation motion workspace](docs/workspace.png)
+This is a custom robotics research application built with HTML, CSS, JavaScript, Three.js and a standalone WebAssembly JT reader. The workspace uses a desktop-style ribbon, Objects and Operations viewers, a docked Path Editor and a floating Robot Center.
 
-## Open in your browser
+## What's available
 
-[Open Robotic Simulation](https://robotic-simulation-aron.emanuel-chur-5161.chatgpt.site) — no installation required. The hosted app is private to the owner and may ask you to sign in with ChatGPT. Studies autosave in the current browser; use **Save project** for a portable JSON copy.
+- **KUKA KR 60 HA:** actual link meshes and kinematic dimensions from an openly licensed ROS-Industrial support model.
+- **JT import in the browser:** geometry, names, assembly transforms and node metadata. Files are decoded locally in a Web Worker; there is no geometry upload endpoint.
+- **GLB and STL import:** units, up axis, placement, object tree filtering and component visibility.
+- **Kinematics Editor:** review detected JT modeling metadata or define a mechanism with 1–12 revolute/prismatic joints. Edit origins, axes, parents, limits, reference values, velocities, IK locks, tool frame and moving component bindings.
+- **Motion authoring:** joint and Cartesian jogging, teach/update/reorder/delete locations, PTP and sampled LIN playback, timeline scrubbing and draft six-axis KUKA-style KRL export.
+- **Studies:** browser autosave in IndexedDB and portable JSON files containing the model definitions and imported GLB geometry. Original v1 studies remain readable.
 
-## Local development (optional)
+## Importing a JT robot or device
 
-Install [Node.js 24 LTS](https://nodejs.org/), then open a terminal in this repository and run:
+1. Select **Home → Import JT / geometry** and choose a `.jt` file. Multiple files can be selected.
+2. If the JT contains a supported `TxKinModelingBuffer`, the Kinematics Editor opens with detected joint definitions. Otherwise use **Modeling → Kinematics editor** to define a mechanism.
+3. Review the reference pose, joint axes/limits and flange frame. Associate each moving joint with its child component. Component names such as `k2` … `k7` can be proposed automatically; review every association.
+4. Select **Apply mechanism**, which preserves imported geometry and clears the previous motion locations. Jog joints individually to check the mechanism.
+5. Teach locations and save the study. Use **Save study** in the title bar for a portable file.
+
+The editor also offers the published KR 60 HA mechanism as a separate definition. Its source dimensions and limits are independent of any JT-authored modeling metadata.
+
+## Scope and limitations
+
+**This is a research prototype, not a production OLP system or a complete Process Simulate replacement.** A familiar layout does not imply feature parity.
+
+JT decoding is experimental. The reader covers formats in the JT 8.x–10.x family; the supplied JT 10.6 file was decoded and its six-joint modeling block was read. That result does not establish support for every JT revision or compression/geometry type. Monolithic JT files with embedded tessellation are the supported path. Unresolved external references, unsupported geometry and B-Rep-only files can fail. Zero-geometry results are rejected.
+
+JT geometry and assembly structure are distinct from kinematics. Only the supported modeling block is interpreted; proprietary binary technological buffers, controller inverses, functional dependencies and closed-loop constraints are not reconstructed. Imported origins, reference poses, link bindings and flange frames require review. A provisional flange frame is shown when the modeling block does not provide a verified tool transform.
+
+The KR 60 HA model is sourced from an experimental ROS-Industrial contribution, not a calibrated manufacturer robot/controller package. KRL is an engineering draft: S/T configuration, external-axis programs, controller acceleration/blending and commissioning validation are not implemented.
+
+Collision checking, automatic motion planning, process physics, PLC/virtual commissioning, Teamcenter integration, gripper IO and general PS study compatibility remain future work. Prismatic and branched devices can be jogged; IK acts on the selected terminal chain and does not solve loops or dependent joints.
+
+The browser import limit is 100 MB per geometry file and 5 million decoded triangles; portable studies allow approximately 120 MB of embedded binary geometry. Real usable capacity depends on browser memory and GPU resources.
+
+## Development (optional)
+
+Only developers need Node.js 24 locally:
 
 ```sh
 npm install
 npm run dev
-```
-
-Open the local address printed by the terminal, normally **http://127.0.0.1:5173**. Use a modern browser with WebGL enabled. The development terminal must stay open while you use the app.
-
-The interface is HTML, CSS and JavaScript. It is served as a website; opening `index.html` directly from your file manager is not supported.
-
-## Try the first study
-
-1. Press **Play** to view the supplied approach, pick and place motions. The workpiece is reference geometry; it is not attached to the tool during playback.
-2. Drag an axis slider or type an angle under **Joint jog**.
-3. Select **TCP jog** to change the world-frame TCP position/orientation, or use the X/Y/Z jog buttons. A failed IK solve leaves the robot in its previous pose.
-4. Select **Teach target** to append the current pose. Use **Go** beside a target to inspect its position, or **Update selected target** to replace its pose.
-5. Edit target names, motion types and speeds in the motion table. PTP speed is a percentage of the model's nominal 100 deg/s joint speed; LIN speed is in mm/s. Use the arrows to change target order.
-6. Scrub the timeline or open **KRL preview**. **Export KRL** downloads a draft `.src` program.
-7. **Save project** downloads a portable JSON study. **Open** restores it. Browser autosave is a convenience; save a JSON file to keep a portable copy.
-
-The playback rate changes visualization speed only, not the programmed motion speeds. The program starts from its saved start pose. **Use current pose as start** changes that initial state.
-
-Keyboard shortcuts outside form controls: **Space** play/pause, **T** teach, **F** fit the view. Drag to orbit, right drag to pan, scroll to zoom.
-
-## Included
-
-- Interactive 3D workcell, camera presets and visibility controls.
-- Six-axis forward kinematics, joint limits and damped numerical inverse kinematics.
-- Joint-interpolated PTP and sampled Cartesian LIN with quaternion orientation interpolation.
-- Target teaching, editing, reordering and deletion.
-- Playback, pause, reset, timeline scrubbing and visualization speed adjustment.
-- Configurable TCP offset along flange Z, and editable program start pose.
-- Project validation, browser autosave and JSON save/load.
-- Draft KUKA-style KRL export and live source preview.
-
-## Engineering limits
-
-**This is an engineering prototype using a generic mechanism, not a validated KUKA robot model or controller emulator.** Exported joint values and Cartesian positions cannot be assumed to match an actual KUKA robot. Geometry, axis signs, configuration, tool and base require robot-specific implementation and verification.
-
-The app uses a right-handed Z-up world. Internal geometry uses meters; UI and KRL positions use millimeters. Angles use degrees. ABC orientation is `Rz(A) * Ry(B) * Rx(C)`.
-
-LIN solves intermediate TCP poses at up to 8 mm positional / 0.025 rad orientation intervals, then interpolates joints between solutions. It approximates a Cartesian line; it does not guarantee a continuous analytic solution. Unsolved or discontinuous sampled LIN paths block playback and export.
-
-Collision checking, self-collision, calibration, payload dynamics, external axes, controller blending, KUKA S/T configuration and production cycle-time accuracy are not implemented. The demo does not execute gripper IO or transfer the workpiece. KRL uses exact-stop motions and does not generate a `.dat` file or inline-form metadata.
-
-See [engineering notes](docs/ENGINEERING.md) for model dimensions, motion assumptions and next development steps.
-
-## Validate and build
-
-```sh
 npm test
 npm run build
-npm run preview
 ```
 
-The build output is the `dist/` directory. It contains a static website and needs no application server or database. The relative Vite base allows hosting at a subpath, including a GitHub Pages project path. A private hosted copy is available using the browser link above. GitHub source changes do not automatically redeploy that copy.
+The production `dist/` folder is a static site. The end user needs only a browser with WebGL.
 
-GitHub Actions runs the engineering tests and production build on pushes and pull requests.
+The committed WASM decoder is used directly in ordinary builds. To rebuild it, install a recent Rust toolchain with the `wasm32-unknown-unknown` target, then run `node tools/build-jt-decoder.mjs`. The decoder's source and binary checksums are verified by `npm test`.
 
-## Project structure
+An optional private fixture test can be run with `JT_TEST_FILE=/path/to/model.jt npm test`. No user-supplied JT or manual is included in this repository.
 
-| File | Responsibility |
-|---|---|
-| `index.html`, `src/style.css` | Workspace interface and responsive layout |
-| `src/robot.js` | Mechanism definition, FK, IK, ABC transforms |
-| `src/motion.js` | PTP/LIN compilation, timing, playback sampling |
-| `src/viewport.js` | Three.js workcell and robot rendering |
-| `src/project.js` | Demo, file schema and validation |
-| `src/krl.js` | Draft KUKA-style postprocessor |
-| `src/main.js` | UI events, study state and persistence |
-| `test/engineering.test.js` | Numerical behavior, import validation and output checks |
+## Source and engineering notes
 
-## References
-
-- [Three.js installation and architecture](https://threejs.org/manual/pages/installation.html)
-- [Three.js OrbitControls](https://threejs.org/docs/pages/OrbitControls)
-- [Vite static deployment](https://vite.dev/guide/static-deploy)
-- [University of Texas: authored KRL examples](https://cloud.wikis.utexas.edu/wiki/spaces/SOAdigitech/pages/75238134/KUKA+Programming+KRL+Examples) — basic syntax reference, not controller certification.
+- [Engineering notes](docs/ENGINEERING.md)
+- [KR 60 HA model source at the pinned revision](https://github.com/isys-vision/kuka_experimental/tree/a4d1b812698378b1f9992651085d409b5de4c6ac/kuka_kr60_support), Apache-2.0; see `public/models/kuka-kr60-ha/LICENSE`.
+- [FerroJT source](https://github.com/filestar/ferrojt/tree/3cf13e72d2199fbf5877b0efcd120e22661c92d3), MIT; see `tools/jt-decoder/vendor/ferrojt/UPSTREAM.md` for the metadata-preservation changes.
+- [Three.js](https://threejs.org/) and [Vite](https://vite.dev/).
