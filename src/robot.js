@@ -28,7 +28,7 @@ export function forward(joints, toolLength = 160, model = GENERIC) {
     }
     frames.push({origin,axis,matrix});
   }
-  const flange=frames[model.flangeParent??frames.length-1].matrix.clone()
+  const flange=(frames[model.flangeParent??frames.length-1]?.matrix.clone() ?? new Matrix4())
     .multiply(new Matrix4().makeTranslation(...model.flangeOffset))
     .multiply(new Matrix4().makeRotationZ(degToRad(model.flangeABC[0])))
     .multiply(new Matrix4().makeRotationY(degToRad(model.flangeABC[1])))

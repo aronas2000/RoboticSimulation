@@ -9,7 +9,9 @@ export const KR60HA = {
  joints:[joint('A1',[0,0,-1],[0,0,0],-185,185,128),joint('A2',[0,1,0],[.35,0,.815],-135,35,102),joint('A3',[0,1,0],[.85,0,0],-120,158,128),joint('A4',[-1,0,0],[.465,0,.145],-350,350,260),joint('A5',[0,1,0],[.355,0,0],-119,119,245),joint('A6',[-1,0,0],[.17,0,0],-350,350,322)],
  flangeOffset:[0,0,0],flangeABC:[0,90,0],visual:'kuka-kr60-ha',
 };
+export const EMPTY = {id:'empty',name:'No robot',home:[],joints:[],flangeOffset:[0,0,0],flangeABC:[0,0,0]};
 export function definition(project) {
+ if(project.model==='empty')return EMPTY;
  return project.robot ?? (project.model===KR60HA.id ? KR60HA : GENERIC);
 }
 export function validateDefinition(input) {

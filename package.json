@@ -1,11 +1,11 @@
 {
   "name": "robotic-simulation",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Browser-based six-axis robot motion authoring and draft KUKA KRL export.",
+  "description": "Browser-based robotic simulation with database-backed Studies and draft KUKA KRL export.",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test test/*.test.js"
@@ -14,6 +14,8 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "1.37.1",
+    "wrangler": "4.92.0",
     "vite": "8.4.2"
   }
 }

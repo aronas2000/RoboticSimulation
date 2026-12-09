@@ -1,11 +1,11 @@
 import './style.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition, KR60HA, validateDefinition } from './models.js';
-import { saveStudy, loadStudy } from './storage.js';
+import { Studies } from './studies.js';
 import { importGeometry, parseGLB, fromBase64 } from './geometry.js';
 import { extractJointMetadata } from './jt-kinematics.js';
 import { KinematicsEditor } from './kinematics-editor.js';
-import { createDemo, createKukaStudy, upgradeProject, validateProject, serializeProject, STORAGE_KEY } from './project.js';
+import { createBlankStudy, upgradeProject } from './project.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
@@ -14,12 +14,8 @@ const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escape = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fixed = (value, digits = 1) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toFixed(digits);
-let project = createKukaStudy();
-let restoreError = false;
-try {
-  const saved = await loadStudy() || localStorage.getItem(STORAGE_KEY);
-  if (saved) project = upgradeProject(JSON.parse(saved));
-} catch { restoreError = true; }
+let project = createBlankStudy();
+let studies;
 let JOINTS=definition(project).joints, HOME=definition(project).home;
 const forward=(q,tool)=>fk(q,tool,definition(project));
 const inverse=(pose,q,tool)=>ik(pose,q,tool,definition(project));
@@ -34,7 +30,7 @@ let elapsed = 0;
 let activeTarget = null;
 let viewport;
 let toastTimer;
-let autosaveTimer;
+let viewportAttempted=false;
 
 function toast(message, error = false) {
   $('toast').textContent = message;
@@ -45,13 +41,7 @@ function toast(message, error = false) {
 }
 
 function persist() {
-  clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(async () => {
-    try {
-      await saveStudy(serializeProject(project));
-      $('save-state').textContent = 'Autosaved';
-    } catch { $('save-state').textContent = 'Save a project file'; }
-  }, 650);
+  studies?.markDirty();
 }
 
 function solverStatus(message = 'Joint limits OK', error = false) {
@@ -60,6 +50,10 @@ function solverStatus(message = 'Joint limits OK', error = false) {
 }
 
 function renderLive() {
+  if(!JOINTS.length){
+    for(const key of ['x','y','z','a','b','c'])$(`live-${key}`).textContent='—';
+    viewport?.update([],0);return;
+  }
   project.currentJoints.forEach((q, i) => {
     const input = $(`joint-${i}`);
     if (document.activeElement !== input) input.value = fixed(q, 2);
@@ -140,7 +134,7 @@ function compile() {
     $('program-status').replaceChildren();
     const dot = document.createElement('span');
     dot.className = 'status-dot';
-    $('program-status').append(dot, document.createTextNode(program.segments.length ? 'Motion program ready' : 'Teach a target to begin'));
+    $('program-status').append(dot, document.createTextNode(!JOINTS.length?'Empty Study · Import geometry or add a robot':program.segments.length ? 'Motion program ready' : 'Teach a target to begin'));
     $('program-status').classList.remove('error');
   } catch (error) {
     program = null;
@@ -154,7 +148,7 @@ function compile() {
   try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(project).source;}
   catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
   $('export-krl').disabled = Boolean(programError||exportError) || !project.targets.length;
-  $('teach-target').disabled = project.targets.length >= 500;
+  $('teach-target').disabled = !JOINTS.length || project.targets.length >= 500;
   renderTransport();
   renderRows();
   renderOperations();
@@ -199,6 +193,10 @@ function moveTCP(pose) {
 
 function buildJog() {
  JOINTS=definition(project).joints;HOME=definition(project).home;
+ const empty=!JOINTS.length;
+ for(const id of ['home','set-start','apply-tcp','tool-length','tcp-tab','open-robot-center'])$(id).disabled=empty;
+ $('cartesian-buttons').querySelectorAll('button').forEach(button=>button.disabled=empty);
+ if(empty)$('robot-center').hidden=true;
  $('active-model').textContent=definition(project).name;
  $('robot-center-model').textContent=definition(project).name;
  $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>`<div class="joint-row"><label class="joint-label" for="joint-${i}"><strong>${escape(joint.name)}</strong><span>${joint.type==='prismatic'?'Linear':'Revolute'}</span><div class="joint-value"><input id="joint-${i}" data-joint="${i}" type="number" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint angle"><span>${joint.type==='prismatic'?'mm':'°'}</span></div></label><input id="slider-${i}" data-joint="${i}" class="joint-slider" type="range" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint slider"><div class="joint-limits"><span>${fixed(joint.min)}</span><span>${fixed(joint.max)}</span></div></div>`).join('');
@@ -223,7 +221,7 @@ $('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-ta
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { project.startJoints = [...project.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
 $('teach-target').addEventListener('click', () => {
-  if (project.targets.length >= 500) return;
+  if (!JOINTS.length || project.targets.length >= 500) return;
   stop();
   const target = { id: crypto.randomUUID(), name: `Target ${String(project.targets.length + 1).padStart(2, '0')}`, joints: [...project.currentJoints], motion: 'PTP', speed: 30 };
   project.targets.push(target);
@@ -355,33 +353,11 @@ $('project-name').addEventListener('change', event => {
   event.target.value = project.name;
   changed();
 });
-$('save-project').addEventListener('click', () => {
-  stop();
-  const name = project.name.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'study';
-  download(`${name}.json`, serializeProject(project), 'application/json');
-  toast('Project downloaded. Open the JSON file here to restore it.');
-});
 $('export-krl').addEventListener('click', () => {
   if (programError || !project.targets.length) return;
   const file = exportKRL(project);
   download(file.filename, file.source, 'text/plain');
   toast('Draft KRL exported using the generic robot model.');
-});
-$('open-project').addEventListener('click', () => { stop(); $('project-file').click(); });
-$('project-file').addEventListener('change', async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    if (file.size > 170 * 1024 * 1024) throw new Error('Project files must be smaller than 170 MB.');
-    const candidate = upgradeProject(JSON.parse(await file.text()));
-    await replaceStudy(candidate);
-    toast('Project opened.');
-  } catch (error) { toast(`Could not open project: ${error.message}`, true); }
-  event.target.value = '';
-});
-$('new-demo').addEventListener('click',async()=>{
- if(!window.confirm('Replace this study with the KR 60 HA demo? Save the current study first to keep it.'))return;
- await replaceStudy(createKukaStudy());toast('KR 60 HA demo loaded.');
 });
 for (const id of ['help']) $(id).addEventListener('click', () => { stop(); $('about-dialog').showModal(); });
 for (const name of ['iso', 'top', 'front']) $(`view-${name}`).addEventListener('click', () => {
@@ -391,28 +367,20 @@ for (const name of ['iso', 'top', 'front']) $(`view-${name}`).addEventListener('
 for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], ['show-path', 'path'], ['show-grid', 'grid']]) {
   $(id).addEventListener('change', event => {
     if (!viewport) return;
+    if(object==='robot'&&!JOINTS.length)return;
     viewport[object].visible = event.target.checked;
     if (object === 'path') viewport.markers.visible = event.target.checked;
     if (object === 'robot') { viewport.tcpAxes.visible = event.target.checked; viewport.tcpDot.visible = event.target.checked; }
   });
 }
 document.addEventListener('keydown', event => {
-  if (event.target.closest('input,select,textarea,button') || $('about-dialog').open || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if ($('workspace').hidden||event.target.closest('input,select,textarea,button') || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
   if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
   if (event.key.toLowerCase() === 't') $('teach-target').click();
   if (event.key.toLowerCase() === 'f') viewport?.fit();
 });
-window.addEventListener('pagehide',()=>{try{saveStudy(serializeProject(project)).catch(()=>{});}catch{}});
-try {
- viewport=new Viewport($('viewport'),selectTarget);
- viewport.station.visible=false;viewport.grid.visible=false;
- viewport.onObjectSelect=(id,path)=>selectObject(id,path);
- await viewport.setModel(definition(project));
- for(const asset of project.geometry??[])await viewport.addAsset(asset);
-} catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
 $('project-name').value=project.name;$('tool-length').value=project.toolLength;
-compile();renderLive();renderObjects();viewport?.fit();
-if(restoreError)toast('The saved browser study could not be restored. You can open a saved JSON file.',true);
+compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
   if (playing && program) {
@@ -429,14 +397,14 @@ function animate(now) {
     renderTransport();
   }
   lastFrame = now;
-  viewport?.render();
+  if(!$('workspace').hidden)viewport?.render();
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
 
 function renderOperations() {
  $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.targets.length} locations`;
- $('operations-tree').innerHTML=`<div class="op-root">${icon('open')} ${escape(project.name)}</div><div class="op-root">${icon('robot')} ${escape(definition(project).name)}</div>`+project.targets.map(target=>`<div class="op-target ${target.id===selectedId?'active':''}" data-target="${escape(target.id)}"><small>${target.motion}</small><span>${escape(target.name)}</span></div>`).join('');
+ $('operations-tree').innerHTML=`<div class="op-root">${icon('open')} ${escape(project.name)}</div>`+(JOINTS.length?`<div class="op-root">${icon('robot')} ${escape(definition(project).name)}</div>`:'')+project.targets.map(target=>`<div class="op-target ${target.id===selectedId?'active':''}" data-target="${escape(target.id)}"><small>${target.motion}</small><span>${escape(target.name)}</span></div>`).join('');
 }
 function selectObject(id,path='') {
  selectedObject={id,path};viewport?.selectObject(id,path);renderObjects();
@@ -448,7 +416,7 @@ function selectObject(id,path='') {
 }
 function renderObjects() {
  const filter=$('object-filter').value.trim().toLowerCase();
- let html=`<div class="object-row" data-builtin="robot">${icon('robot')} <span class="node-label">${escape(definition(project).name)}</span><small>${definition(project).joints.length} DOF</small></div>`;
+ let html=JOINTS.length?`<div class="object-row" data-builtin="robot">${icon('robot')} <span class="node-label">${escape(definition(project).name)}</span><small>${definition(project).joints.length} DOF</small></div>`:'';
  for(const asset of project.geometry??[]) {
   const entry=viewport?.assets.get(asset.id);const open=expandedFiles.has(asset.id)||filter;
   html+=`<div class="object-file"><div class="object-row ${selectedObject?.id===asset.id&&!selectedObject.path?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.format.toUpperCase()}</small></div>`;
@@ -473,12 +441,18 @@ function renderObjects() {
 async function replaceStudy(candidate) {
  candidate=upgradeProject(candidate);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
+ if(!viewportAttempted){
+  viewportAttempted=true;
+  try{viewport=new Viewport($('viewport'),selectTarget);viewport.station.visible=false;viewport.grid.visible=false;viewport.onObjectSelect=(id,path)=>selectObject(id,path);}
+  catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
+ }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  project=candidate;selectedId=project.targets[0]?.id??null;selectedObject=null;
+ expandedFiles.clear();expandedNodes.clear();$('object-filter').value='';$('selection-properties').textContent='No object selected.';
  buildJog();await viewport?.setModel(definition(project));
  for(let i=0;i<project.geometry.length;i++)await viewport?.addAsset(project.geometry[i],scenes[i]);
  $('project-name').value=project.name;$('tool-length').value=project.toolLength;$('asset-properties').hidden=true;
- changed();renderLive();renderObjects();viewport?.fit();
+ compile();renderLive();renderObjects();viewport?.resize();viewport?.fit();
 }
 async function applyMechanism(model) {
  stop();
@@ -487,7 +461,7 @@ async function applyMechanism(model) {
   const asset=project.geometry.find(a=>a.id===model.assetId);
   model.baseMatrix=viewport.placement(asset).toArray();viewport.bindModel(model);
  }
- project.robot=model;project.model=model.id;project.version=2;
+ project.robot=model;project.model=model.id;project.version=3;project.mechanismId=crypto.randomUUID();
  project.currentJoints=[...model.home];project.startJoints=[...model.home];project.targets=[];
  buildJog();await viewport?.setModel(model);changed();renderLive();renderObjects();viewport?.fit();
  toast('Mechanism applied. Jog each joint to verify the link bindings and direction.');
@@ -495,7 +469,7 @@ async function applyMechanism(model) {
 const editor=new KinematicsEditor({getProject:()=>project,getViewport:()=>viewport,onApply:applyMechanism,download});
 $('open-kinematics').onclick=()=>{stop();editor.open(selectedObject?.id);};
 $('load-kuka').onclick=async()=>{
- if(!window.confirm('Load the KR 60 HA model and clear the current motion targets? Imported cell geometry stays in the study.'))return;
+ if(JOINTS.length&&!window.confirm('Load the KR 60 HA model and clear the current motion targets? Imported cell geometry stays in the study.'))return;
  await applyMechanism(structuredClone(KR60HA));
 };
 $('import-geometry').onclick=()=>{stop();$('geometry-file').click();};
@@ -534,14 +508,14 @@ $('asset-apply').onclick=()=>{
  const asset=project.geometry.find(a=>a.id===selectedObject?.id);if(!asset)return;
  const pose=['x','y','z','a','b','c'].map(key=>Number($(`asset-${key}`).value));
  if(pose.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8)){toast('Enter finite placement coordinates.',true);return;}
- if(project.robot.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
+ if(project.robot?.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
- if(project.robot.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();compile();renderLive();}
+ if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();compile();renderLive();}
  viewport?.placeAsset(asset.id);renderObjects();persist();
 };
 $('asset-remove').onclick=async()=>{
  const id=selectedObject?.id;if(!id)return;
- if(project.robot.assetId===id){toast('Load another robot before removing the active mechanism geometry.',true);return;}
+ if(project.robot?.assetId===id){toast('Load another robot before removing the active mechanism geometry.',true);return;}
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);selectedObject=null;$('asset-properties').hidden=true;$('selection-properties').textContent='No object selected.';renderObjects();persist();
 };
 for(const tab of document.querySelectorAll('[data-ribbon]'))tab.onclick=()=>{
@@ -569,3 +543,9 @@ for(const [id,variable,dimension] of [['resize-operations','--ops-width','width'
 let panelOrigin;
 $('robot-center').firstElementChild.addEventListener('pointerdown',()=>{const r=$('robot-center').getBoundingClientRect();panelOrigin=[r.left,r.top];});
 drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center').style.left=`${Math.max(0,Math.min(innerWidth-260,panelOrigin[0]+dx))}px`;$('robot-center').style.top=`${Math.max(34,Math.min(innerHeight-100,panelOrigin[1]+dy))}px`;$('robot-center').style.right='auto';}});
+
+studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
+ const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
+ if(welcome)$('robot-center').hidden=true;else requestAnimationFrame(()=>viewport?.resize());
+}});
+await studies.init();

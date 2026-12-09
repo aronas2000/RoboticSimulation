@@ -226,6 +226,7 @@ export class Viewport {
 
   async setModel(model) {
     this.model=model;
+    this.tcpAxes.visible=this.tcpDot.visible=model.joints.length>0;
     for(const child of [...this.robot.children])if(child!==this.tool){child.traverse(o=>o.geometry?.dispose());this.robot.remove(child);}
     this.linkGroups=[];
     if(model.id==='generic-6r-v1') {

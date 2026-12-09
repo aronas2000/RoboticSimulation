@@ -33,6 +33,7 @@ export class KinematicsEditor {
  open(assetId) {
   const project=this.getProject();this.sources=[{name:'Current mechanism',model:definition(project)},{name:'KUKA KR 60 HA — published model',model:KR60HA},{name:'New mechanism — define joints',model:{id:'custom',name:'Custom mechanism',space:true,home:[0],joints:[{name:'J1',type:'revolute',parent:-1,offset:[0,0,0],axis:[0,0,1],min:-180,max:180,velocity:90}],flangeOffset:[0,0,0],flangeABC:[0,0,0],flangeParent:0}}];
   for(const asset of project.geometry??[]){try{for(const model of extractJointMetadata(asset.metadata,asset.name))this.sources.push({name:`JT metadata — ${asset.name}`,model,assetId:asset.id});}catch{}}
+  if(project.model==='empty')this.sources=this.sources.filter(source=>source.model.joints.length);
   $('kin-source').innerHTML=this.sources.map((s,i)=>`<option value="${i}">${escape(s.name)}</option>`).join('');
   $('kin-asset').innerHTML='<option value="">Use model graphics / mechanism only</option>'+project.geometry.map(a=>`<option value="${escape(a.id)}">${escape(a.name)}</option>`).join('');
   const selected=this.sources.findIndex(s=>s.assetId===assetId);

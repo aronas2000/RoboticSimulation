@@ -1,4 +1,4 @@
-# Robotic Simulation — Research Workspace
+# Taelox — Research Workspace
 
 [Open the browser application](https://robotic-simulation-aron.emanuel-chur-5161.chatgpt.site) — no local installation required. The hosted copy is private to the owner and may require ChatGPT sign-in. GitHub changes do not automatically redeploy it.
 
@@ -11,7 +11,7 @@ This is a custom robotics research application built with HTML, CSS, JavaScript,
 - **GLB and STL import:** units, up axis, placement, object tree filtering and component visibility.
 - **Kinematics Editor:** review detected JT modeling metadata or define a mechanism with 1–12 revolute/prismatic joints. Edit origins, axes, parents, limits, reference values, velocities, IK locks, tool frame and moving component bindings.
 - **Motion authoring:** joint and Cartesian jogging, teach/update/reorder/delete locations, PTP and sampled LIN playback, timeline scrubbing and draft six-axis KUKA-style KRL export.
-- **Studies:** browser autosave in IndexedDB and portable JSON files containing the model definitions and imported GLB geometry. Original v1 studies remain readable.
+- **Studies:** a private database catalog, explicit saves with revision history, and autosaved recovery drafts. Imported display geometry is stored separately. The Welcome screen offers recovery of the previous browser-local Study.
 
 ## Importing a JT robot or device
 
@@ -19,7 +19,7 @@ This is a custom robotics research application built with HTML, CSS, JavaScript,
 2. If the JT contains a supported `TxKinModelingBuffer`, the Kinematics Editor opens with detected joint definitions. Otherwise use **Modeling → Kinematics editor** to define a mechanism.
 3. Review the reference pose, joint axes/limits and flange frame. Associate each moving joint with its child component. Component names such as `k2` … `k7` can be proposed automatically; review every association.
 4. Select **Apply mechanism**, which preserves imported geometry and clears the previous motion locations. Jog joints individually to check the mechanism.
-5. Teach locations and save the study. Use **Save study** in the title bar for a portable file.
+5. Teach locations and save the study. Use **Save study** in the title bar to commit a revision.
 
 The editor also offers the published KR 60 HA mechanism as a separate definition. Its source dimensions and limits are independent of any JT-authored modeling metadata.
 
@@ -42,13 +42,14 @@ The browser import limit is 100 MB per geometry file and 5 million decoded trian
 Only developers need Node.js 24 locally:
 
 ```sh
-npm install
-npm run dev
+npm ci
 npm test
 npm run build
+npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_studies.sql
+npm run dev
 ```
 
-The production `dist/` folder is a static site. The end user needs only a browser with WebGL.
+The production build includes client assets and a worker with D1 and R2 bindings. The local database command initializes the developer database. The hosted workspace requires sign-in and a browser with WebGL.
 
 The committed WASM decoder is used directly in ordinary builds. To rebuild it, install a recent Rust toolchain with the `wasm32-unknown-unknown` target, then run `node tools/build-jt-decoder.mjs`. The decoder's source and binary checksums are verified by `npm test`.
 
