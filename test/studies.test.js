@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import worker from '../server/index.js';
 import { createBlankStudy, createKukaStudy, createDemo, upgradeProject, validateProject, duplicateStudy } from '../src/project.js';
 import { StudySession } from '../src/study-session.js';
+import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from '../src/library.js';
+import { forward } from '../src/robot.js';
 
 // Exercise the production SQL with SQLite, rather than replacing the persistence
 // logic with a mock document store. D1 uses SQLite and atomic ordered batches.
@@ -48,6 +50,59 @@ test('Save As gives objects, operations, world and mechanism new identities',()=
  const original=upgradeProject(createKukaStudy());original.geometry=[{id:'source-mesh',name:'Robot',base64:'AQIDBA==',units:'mm',upAxis:'Z',position:[100,0,0],rotation:[0,0,0],visible:true,hiddenNodes:[]}];original.robot.assetId='source-mesh';
  const copy=duplicateStudy(original,'Cell B');assert.equal(copy.robot.assetId,copy.geometry[0].id);assert.notEqual(copy.robot.assetId,original.robot.assetId);assert.notEqual(copy.worldFrameId,original.worldFrameId);assert.notEqual(copy.mechanismId,original.mechanismId);
  assert.notEqual(copy.targets[0].id,original.targets[0].id);copy.currentJoints[0]=50;assert.notEqual(original.currentJoints[0],50);
+});
+
+test('library robot instances share a pinned resource and restore independently across Studies', async () => {
+ const { request } = fixture();
+ const resource = ROBOT_RESOURCES[0];
+ const cellA = upgradeProject(createKukaStudy());
+ const legacyJoints = [...cellA.currentJoints];
+ const legacyTargets = structuredClone(cellA.targets);
+ const first = createLibraryRobot(resource, [], true);
+ const second = createLibraryRobot(resource, [first], true);
+ const third = createLibraryRobot(resource, []);
+ cellA.version = 4;
+ cellA.libraryRobots = [first, second];
+ const cellB = { ...createBlankStudy('Second cell'), version: 4, libraryRobots: [third] };
+ assert.equal(new Set([first.id, second.id, third.id]).size, 3);
+ assert.notDeepEqual(first.pose, second.pose);
+ assert.equal(robotResource(first.resourceId, first.resourceVersion), resource);
+ assert.equal(robotResource(second.resourceId, second.resourceVersion), resource);
+ assert.ok(Object.isFrozen(resource.model.joints[0].axis));
+
+ const savedA = await request('/studies', 'POST', { document: cellA });
+ const savedB = await request('/studies', 'POST', { document: cellB });
+ assert.equal(savedA.status, 201);
+ assert.equal(savedB.status, 201);
+ first.pose = [3100, 40, 50, 25, 0, 0];
+ first.currentJoints[0] = 17;
+ first.targets.push({ id: 'first-target', name: 'Approach', motion: 'PTP', speed: 30, joints: [...first.currentJoints] });
+ second.visible = false;
+ assert.equal(second.currentJoints[0], resource.model.home[0]);
+ const path = `/studies/${savedA.body.study.id}`;
+ const write = await request(path, 'PUT', { baseRevision: 1, document: cellA });
+ assert.equal(write.status, 200);
+ assert.equal(write.body.study.revision, 2);
+
+ const opened = (await request(path)).body.document;
+ const other = (await request(`/studies/${savedB.body.study.id}`)).body.document;
+ assert.equal(opened.version, 4);
+ assert.deepEqual(opened.libraryRobots, [first, second]);
+ assert.deepEqual(other.libraryRobots, [third]);
+ assert.deepEqual(opened.currentJoints, legacyJoints);
+ assert.deepEqual(opened.targets, legacyTargets);
+ assert.deepEqual(opened.geometry, []);
+ assert.deepEqual(forward(first.currentJoints, 0, libraryRobotModel(opened.libraryRobots[0])).frames[0].origin.toArray(), [3.1, 0.04, 0.05]);
+ assert.equal((await request(path, 'GET', undefined, 'owner-b')).status, 404);
+
+ const later = { ...resource, version: 2, model: { ...resource.model, home: [30, ...resource.model.home.slice(1)] } };
+ assert.equal(robotResource(first.resourceId, first.resourceVersion, [later, resource]), resource);
+ assert.throws(() => validateProject({ ...opened, libraryRobots: [{ ...first, resourceVersion: 42 }] }), /version is unavailable/);
+ assert.throws(() => validateProject({ ...opened, libraryRobots: [first, first] }), /instance IDs/);
+ const copy = duplicateStudy(opened, 'Copy');
+ assert.notEqual(copy.libraryRobots[0].id, first.id);
+ assert.notEqual(copy.libraryRobots[0].targets[0].id, first.targets[0].id);
+ assert.equal(copy.libraryRobots[0].resourceVersion, first.resourceVersion);
 });
 
 test('Study API persists create/save/open and rejects stale revisions without partial history',async()=>{

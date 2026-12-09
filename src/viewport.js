@@ -4,10 +4,27 @@ import { forward, matrixFromPose } from './robot.js';
 import { GENERIC } from './models.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { parseGLB, fromBase64, listNodes } from './geometry.js';
+import { libraryRobotModel, robotResource } from './library.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 const Y = new THREE.Vector3(0, 1, 0);
 const material = (color, metalness = 0.15, roughness = 0.55) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
+const robotMeshes = new Map();
+
+function loadRobotMeshes(directory) {
+  if (!robotMeshes.has(directory)) {
+    const loader = new STLLoader();
+    const meshes = Promise.all(Array.from({ length: 7 }, (_, index) => {
+      const filename = index ? `link_${index}.stl` : 'base_link.stl';
+      return loader.loadAsync(new URL(`${directory}/${filename}`, document.baseURI).href);
+    })).catch(error => {
+      robotMeshes.delete(directory);
+      throw error;
+    });
+    robotMeshes.set(directory, meshes);
+  }
+  return robotMeshes.get(directory);
+}
 
 export class Viewport {
   constructor(element, onSelect) {
@@ -59,6 +76,11 @@ export class Viewport {
     this.scene.add(world);
     this.robot = new THREE.Group();
     this.scene.add(this.robot);
+    this.library = new THREE.Group();
+    this.libraryRobots = new Map();
+    this.robotGraphicsVisible = true;
+    this.onRobotSelect = () => {};
+    this.scene.add(this.library);
     this.station = new THREE.Group();
     this.scene.add(this.station);
     this.path = new THREE.Group();
@@ -89,8 +111,15 @@ export class Viewport {
       const hit = ray.intersectObjects(this.markers.children)[0];
       if (hit) this.onSelect(hit.object.userData.targetId);
       else {
-        const hit=ray.intersectObjects([...this.assets.values()].filter(x=>x.asset.visible).map(x=>x.wrapper),true).find(x=>x.object.isMesh&&x.object.visible);
-        if(hit){let node=hit.object;while(node&&!node.userData.assetPath)node=node.parent;if(node)this.onObjectSelect(node.userData.assetId,node.userData.assetPath);}
+        const assets = [...this.assets.values()].filter(entry => entry.asset.visible).map(entry => entry.wrapper);
+        const robots = this.library.visible ? this.library.children.filter(group => group.visible) : [];
+        const hit = ray.intersectObjects([...assets, ...robots], true).find(entry => entry.object.isMesh && entry.object.visible);
+        if (hit) {
+          let node = hit.object;
+          while (node && !node.userData.assetPath && !node.userData.libraryRobotId) node = node.parent;
+          if (node?.userData.libraryRobotId) this.onRobotSelect(node.userData.libraryRobotId);
+          else if (node) this.onObjectSelect(node.userData.assetId, node.userData.assetPath);
+        }
       }
     });
   }
@@ -153,7 +182,7 @@ export class Viewport {
     destination.material.opacity = 0.6;
   }
 
-  update(joints, toolLength) {
+  update(joints, toolLength, showTCP = true) {
     this.lastJoints=[...joints];this.lastToolLength=toolLength;
     const fk=forward(joints,toolLength,this.model);
     if(this.model.id==='generic-6r-v1') {
@@ -167,8 +196,7 @@ export class Viewport {
       link.scale.set(radius, direction.length(), radius);
     });
     } else if(this.linkGroups.length) {
-      this.linkGroups[0].matrix.identity();
-      fk.frames.forEach((frame,i)=>this.linkGroups[i+1].matrix.copy(frame.matrix));
+      this.poseRobotLinks(this.linkGroups, fk, this.model);
     }
     this.applyBindings(fk);
     this.tool.matrix.copy(fk.flange);
@@ -178,8 +206,69 @@ export class Viewport {
     this.toolPalm.position.z = Math.max(0, length - 0.045);
     this.fingers.forEach(finger => { finger.position.z = Math.max(0, length - 0.02); });
     this.tool.visible = length > 0;
+    if (showTCP) this.updateTCP(fk, joints.length > 0);
+  }
+
+  updateTCP(fk, visible) {
+    this.tcpAxes.visible = this.tcpDot.visible = this.robotGraphicsVisible && visible;
     this.tcpAxes.matrix.copy(fk.tcp);
     this.tcpDot.position.copy(fk.position);
+  }
+
+  poseRobotLinks(groups, fk, model) {
+    groups[0].matrix.fromArray(model.baseMatrix ?? new THREE.Matrix4().elements);
+    groups[0].matrixWorldNeedsUpdate = true;
+    fk.frames.forEach((frame, index) => {
+      groups[index + 1].matrix.copy(frame.matrix);
+      groups[index + 1].matrixWorldNeedsUpdate = true;
+    });
+  }
+
+  addRobotLinks(parent, meshes) {
+    return meshes.map((geometry, index) => {
+      const link = new THREE.Group();
+      link.matrixAutoUpdate = false;
+      parent.add(link);
+      this.mesh(geometry, index ? this.orange : this.dark, link);
+      return link;
+    });
+  }
+
+  async addLibraryRobot(instance) {
+    const resource = robotResource(instance.resourceId, instance.resourceVersion);
+    const meshes = await loadRobotMeshes(resource.meshDirectory);
+    const root = new THREE.Group();
+    root.userData.libraryRobotId = instance.id;
+    this.library.add(root);
+    const links = this.addRobotLinks(root, meshes);
+    this.libraryRobots.set(instance.id, { root, links });
+    this.updateLibraryRobot(instance);
+  }
+
+  updateLibraryRobot(instance, showTCP = false) {
+    const entry = this.libraryRobots.get(instance.id);
+    if (!entry) return;
+    const model = libraryRobotModel(instance);
+    const fk = forward(instance.currentJoints, instance.toolLength, model);
+    entry.root.visible = instance.visible;
+    this.poseRobotLinks(entry.links, fk, model);
+    if (showTCP) this.updateTCP(fk, instance.visible);
+    this.selection?.update();
+  }
+
+  removeLibraryRobot(id) {
+    const entry = this.libraryRobots.get(id);
+    if (!entry) return;
+    if (this.selection?.object === entry.root) this.highlight(null);
+    this.library.remove(entry.root);
+    this.libraryRobots.delete(id);
+  }
+
+  showRobotGraphics(visible) {
+    this.robotGraphicsVisible = visible;
+    this.library.visible = visible;
+    this.robot.visible = visible && (this.model.id === GENERIC.id || this.model.visual === 'kuka-kr60-ha');
+    if (this.selection?.object.userData.libraryRobotId) this.selection.visible = visible && this.selection.object.visible;
   }
 
   clearGroup(group) {
@@ -190,7 +279,7 @@ export class Viewport {
     }
   }
 
-  setPath(traces, targets, toolLength, selectedId) {
+  setPath(traces, targets, toolLength, selectedId, model = this.model) {
     this.clearGroup(this.path);
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
@@ -201,7 +290,7 @@ export class Viewport {
     targets.forEach(target => {
       const selected = target.id === selectedId;
       const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#e67b32' : '#0c8d88', depthTest: false }));
-      marker.position.copy(forward(target.joints, toolLength, this.model).position);
+      marker.position.copy(forward(target.joints, toolLength, model).position);
       marker.userData.targetId = target.id;
       marker.renderOrder = 2;
       this.markers.add(marker);
@@ -211,6 +300,7 @@ export class Viewport {
   fit(view = 'iso') {
     const bounds=new THREE.Box3();
     if(this.robot?.visible)bounds.expandByObject(this.robot);
+    if (this.library?.visible) for (const group of this.library.children) if (group.visible) bounds.expandByObject(group);
     for(const entry of this.assets.values())if(entry.asset.visible)bounds.expandByObject(entry.wrapper);
     if(bounds.isEmpty())bounds.set(new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(2,1,2));
     const center=bounds.getCenter(new THREE.Vector3());
@@ -226,22 +316,20 @@ export class Viewport {
 
   async setModel(model) {
     this.model=model;
-    this.tcpAxes.visible=this.tcpDot.visible=model.joints.length>0;
-    for(const child of [...this.robot.children])if(child!==this.tool){child.traverse(o=>o.geometry?.dispose());this.robot.remove(child);}
+    for(const child of [...this.robot.children])if(child!==this.tool){
+      if (!this.linkGroups.includes(child)) child.traverse(o=>o.geometry?.dispose());
+      this.robot.remove(child);
+    }
     this.linkGroups=[];
     if(model.id==='generic-6r-v1') {
-      this.robot.remove(this.tool);this.buildRobot();this.robot.visible=true;
+      this.tool.traverse(object => object.geometry?.dispose());
+      this.robot.remove(this.tool);this.buildRobot();
     } else if(model.visual==='kuka-kr60-ha') {
-      this.robot.visible=true;
-      const groups=Array.from({length:7},()=>{const group=new THREE.Group();group.matrixAutoUpdate=false;this.robot.add(group);return group;});
-      this.linkGroups=groups;
-      await Promise.all(groups.map(async(group,i)=>{
-        const geometry=await new STLLoader().loadAsync(new URL(`models/kuka-kr60-ha/${i?'link_'+i:'base_link'}.stl`,document.baseURI).href);
-        if(this.model!==model){geometry.dispose();return;}
-        this.mesh(geometry,i===0?this.dark:this.orange,group);
-      }));
-    } else this.robot.visible=false;
-    if(this.lastJoints?.length===model.joints.length)this.update(this.lastJoints,this.lastToolLength);
+      const meshes = await loadRobotMeshes(robotResource('kuka-kr60-ha', 1).meshDirectory);
+      if (this.model !== model) return;
+      this.linkGroups = this.addRobotLinks(this.robot, meshes);
+    }
+    this.showRobotGraphics(this.robotGraphicsVisible);
   }
 
   async addAsset(asset,scene) {
@@ -309,8 +397,17 @@ export class Viewport {
   }
 
   selectObject(id,path) {
-    if(this.selection){this.scene.remove(this.selection);this.selection.geometry.dispose();this.selection.material.dispose();this.selection=null;}
     const entry=this.assets.get(id);const object=path?entry?.nodes.find(n=>n.path===path)?.object:entry?.wrapper;
+    this.highlight(object);
+  }
+
+  selectLibraryRobot(id) {
+    this.highlight(this.libraryRobots.get(id)?.root);
+    if (this.selection) this.selection.visible = this.library.visible && this.selection.object.visible;
+  }
+
+  highlight(object) {
+    if(this.selection){this.scene.remove(this.selection);this.selection.geometry.dispose();this.selection.material.dispose();this.selection=null;}
     if(object){this.selection=new THREE.BoxHelper(object,'#eca630');this.scene.add(this.selection);}
   }
 

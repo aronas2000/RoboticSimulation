@@ -1,11 +1,12 @@
 import './style.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
-import { definition, KR60HA, validateDefinition } from './models.js';
+import { definition } from './models.js';
 import { Studies } from './studies.js';
 import { importGeometry, parseGLB, fromBase64 } from './geometry.js';
 import { extractJointMetadata } from './jt-kinematics.js';
 import { KinematicsEditor } from './kinematics-editor.js';
 import { createBlankStudy, upgradeProject } from './project.js';
+import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from './library.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
@@ -15,13 +16,22 @@ const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}
 const escape = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fixed = (value, digits = 1) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toFixed(digits);
 let project = createBlankStudy();
+let motion = project;
 let studies;
-let JOINTS=definition(project).joints, HOME=definition(project).home;
-const forward=(q,tool)=>fk(q,tool,definition(project));
-const inverse=(pose,q,tool)=>ik(pose,q,tool,definition(project));
+const placementFields = ['x','y','z','a','b','c'];
+const robotName = () => motion === project ? definition(project).name : motion.name;
+const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion);
+function motionProject(world = true) {
+  if (motion === project) return project;
+  const robot = world ? activeModel() : robotResource(motion.resourceId, motion.resourceVersion).model;
+  return { ...motion, version: 2, model: robot.id, robot, name: project.name, geometry: [] };
+}
+let JOINTS=activeModel().joints, HOME=activeModel().home;
+const forward=(q,tool)=>fk(q,tool,activeModel());
+const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
 let selectedObject=null;
 const expandedFiles=new Set(),expandedNodes=new Set();
-let selectedId = project.targets[0]?.id ?? null;
+let selectedId = motion.targets[0]?.id ?? null;
 let program;
 let programError = '';
 let traces = [];
@@ -54,22 +64,23 @@ function renderLive() {
     for(const key of ['x','y','z','a','b','c'])$(`live-${key}`).textContent='—';
     viewport?.update([],0);return;
   }
-  project.currentJoints.forEach((q, i) => {
+  motion.currentJoints.forEach((q, i) => {
     const input = $(`joint-${i}`);
     if (document.activeElement !== input) input.value = fixed(q, 2);
     $(`slider-${i}`).value = q;
   });
-  const pose = poseFromMatrix(forward(project.currentJoints, project.toolLength).tcp);
+  const pose = poseFromMatrix(forward(motion.currentJoints, motion.toolLength).tcp);
   Object.entries(pose).forEach(([key, value]) => {
     $(`live-${key}`).textContent = fixed(value) + ('abc'.includes(key) ? '°' : '');
     const input = $(`tcp-${key}`);
     if (document.activeElement !== input) input.value = fixed(value, 2);
   });
-  viewport?.update(project.currentJoints, project.toolLength);
+  if (motion === project) viewport?.update(motion.currentJoints, motion.toolLength);
+  else viewport?.updateLibraryRobot(motion, true);
 }
 
 function setJoints(joints, save = true) {
-  project.currentJoints = [...joints];
+  motion.currentJoints = [...joints];
   renderLive();
   solverStatus();
   if (save) persist();
@@ -91,10 +102,10 @@ function stop() {
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, project.targets, project.toolLength, selectedId);
+  viewport?.setPath(traces, motion.targets, motion.toolLength, selectedId, activeModel());
 }
 
-function selectedTarget() { return project.targets.find(target => target.id === selectedId); }
+function selectedTarget() { return motion.targets.find(target => target.id === selectedId); }
 
 function selectTarget(id) {
   selectedId = id;
@@ -104,10 +115,10 @@ function selectTarget(id) {
 }
 
 function renderRows() {
-  $('target-count').textContent = project.targets.length;
-  $('empty-targets').hidden = project.targets.length !== 0;
-  $('targets-body').innerHTML = project.targets.map((target, i) => {
-    const pose = poseFromMatrix(forward(target.joints, project.toolLength).tcp);
+  $('target-count').textContent = motion.targets.length;
+  $('empty-targets').hidden = motion.targets.length !== 0;
+  $('targets-body').innerHTML = motion.targets.map((target, i) => {
+    const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
     return `<tr data-id="${escape(target.id)}" class="${target.id === selectedId ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
       <td class="target-index">${String(i + 1).padStart(2, '0')}</td>
       <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
@@ -116,9 +127,9 @@ function renderRows() {
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td><button class="target-go" aria-label="Go to ${escape(target.name)}">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
-  const index = project.targets.findIndex(target => target.id === selectedId);
+  const index = motion.targets.findIndex(target => target.id === selectedId);
   $('target-up').disabled = index <= 0;
-  $('target-down').disabled = index < 0 || index === project.targets.length - 1;
+  $('target-down').disabled = index < 0 || index === motion.targets.length - 1;
   $('delete-target').disabled = index < 0;
   $('update-target').disabled = index < 0;
 }
@@ -128,8 +139,8 @@ function compile() {
   elapsed = 0;
   activeTarget = null;
   try {
-    program = compileProgram(project);
-    traces = traceProgram(program, project.toolLength);
+    program = compileProgram(motionProject());
+    traces = traceProgram(program, motion.toolLength);
     programError = '';
     $('program-status').replaceChildren();
     const dot = document.createElement('span');
@@ -145,10 +156,10 @@ function compile() {
     toast(programError, true);
   }
   let exportError='';
-  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(project).source;}
+  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(false)).source;}
   catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
-  $('export-krl').disabled = Boolean(programError||exportError) || !project.targets.length;
-  $('teach-target').disabled = !JOINTS.length || project.targets.length >= 500;
+  $('export-krl').disabled = Boolean(programError||exportError) || !motion.targets.length;
+  $('teach-target').disabled = !JOINTS.length || motion.targets.length >= 500;
   renderTransport();
   renderRows();
   renderOperations();
@@ -181,7 +192,7 @@ function download(filename, content, type) {
 
 function moveTCP(pose) {
   stop();
-  const solution = inverse(matrixFromPose(pose), project.currentJoints, project.toolLength);
+  const solution = inverse(matrixFromPose(pose), motion.currentJoints, motion.toolLength);
   if (!solution.ok) {
     solverStatus('TCP unreachable from this configuration', true);
     toast('No joint solution found within the model limits. The robot pose was kept.', true);
@@ -192,13 +203,13 @@ function moveTCP(pose) {
 }
 
 function buildJog() {
- JOINTS=definition(project).joints;HOME=definition(project).home;
+ JOINTS=activeModel().joints;HOME=activeModel().home;
  const empty=!JOINTS.length;
  for(const id of ['home','set-start','apply-tcp','tool-length','tcp-tab','open-robot-center'])$(id).disabled=empty;
  $('cartesian-buttons').querySelectorAll('button').forEach(button=>button.disabled=empty);
  if(empty)$('robot-center').hidden=true;
- $('active-model').textContent=definition(project).name;
- $('robot-center-model').textContent=definition(project).name;
+ $('active-model').textContent=robotName();
+ $('robot-center-model').textContent=robotName();
  $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>`<div class="joint-row"><label class="joint-label" for="joint-${i}"><strong>${escape(joint.name)}</strong><span>${joint.type==='prismatic'?'Linear':'Revolute'}</span><div class="joint-value"><input id="joint-${i}" data-joint="${i}" type="number" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint angle"><span>${joint.type==='prismatic'?'mm':'°'}</span></div></label><input id="slider-${i}" data-joint="${i}" class="joint-slider" type="range" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint slider"><div class="joint-limits"><span>${fixed(joint.min)}</span><span>${fixed(joint.max)}</span></div></div>`).join('');
 }
 buildJog();
@@ -209,8 +220,8 @@ function jointInput(event) {
  if(input.type==='number'&&event.type==='input'&&(!input.value.trim()||!Number.isFinite(Number(input.value))))return;
  const i=Number(input.dataset.joint),joint=JOINTS[i],value=Number(input.value);
  stop();
- if(!input.value.trim()||!Number.isFinite(value)||value<joint.min||value>joint.max){toast(`${joint.name}: enter a value within the joint limits.`,true);input.value=project.currentJoints[i];return;}
- const q=[...project.currentJoints];q[i]=value;setJoints(q);
+ if(!input.value.trim()||!Number.isFinite(value)||value<joint.min||value>joint.max){toast(`${joint.name}: enter a value within the joint limits.`,true);input.value=motion.currentJoints[i];return;}
+ const q=[...motion.currentJoints];q[i]=value;setJoints(q);
 }
 $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEventListener('change',jointInput);
 
@@ -219,12 +230,12 @@ $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-
 $('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0));
 $('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
-$('set-start').addEventListener('click', () => { project.startJoints = [...project.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
+$('set-start').addEventListener('click', () => { motion.startJoints = [...motion.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
 $('teach-target').addEventListener('click', () => {
-  if (!JOINTS.length || project.targets.length >= 500) return;
+  if (!JOINTS.length || motion.targets.length >= 500) return;
   stop();
-  const target = { id: crypto.randomUUID(), name: `Target ${String(project.targets.length + 1).padStart(2, '0')}`, joints: [...project.currentJoints], motion: 'PTP', speed: 30 };
-  project.targets.push(target);
+  const target = { id: crypto.randomUUID(), name: `Target ${String(motion.targets.length + 1).padStart(2, '0')}`, joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
+  motion.targets.push(target);
   selectedId = target.id;
   changed();
   switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
@@ -234,22 +245,22 @@ $('teach-target').addEventListener('click', () => {
 $('update-target').addEventListener('click', () => {
   const target = selectedTarget();
   if (!target) return;
-  target.joints = [...project.currentJoints];
+  target.joints = [...motion.currentJoints];
   changed();
   toast(`Updated “${target.name}” with the current pose.`);
 });
 $('delete-target').addEventListener('click', () => {
-  const index = project.targets.findIndex(target => target.id === selectedId);
+  const index = motion.targets.findIndex(target => target.id === selectedId);
   if (index < 0) return;
-  project.targets.splice(index, 1);
-  selectedId = project.targets[Math.min(index, project.targets.length - 1)]?.id ?? null;
+  motion.targets.splice(index, 1);
+  selectedId = motion.targets[Math.min(index, motion.targets.length - 1)]?.id ?? null;
   changed();
 });
 for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
   $(id).addEventListener('click', () => {
-    const i = project.targets.findIndex(target => target.id === selectedId);
-    if (i < 0 || i + direction < 0 || i + direction >= project.targets.length) return;
-    [project.targets[i], project.targets[i + direction]] = [project.targets[i + direction], project.targets[i]];
+    const i = motion.targets.findIndex(target => target.id === selectedId);
+    if (i < 0 || i + direction < 0 || i + direction >= motion.targets.length) return;
+    [motion.targets[i], motion.targets[i + direction]] = [motion.targets[i + direction], motion.targets[i]];
     changed();
   });
 }
@@ -267,7 +278,7 @@ $('targets-body').addEventListener('click', event => {
 });
 $('targets-body').addEventListener('change', event => {
   const row = event.target.closest('tr');
-  const target = project.targets.find(t => t.id === row?.dataset.id);
+  const target = motion.targets.find(t => t.id === row?.dataset.id);
   if (!target) return;
   const input = event.target;
   if (input.classList.contains('target-name')) {
@@ -300,18 +311,18 @@ $('apply-tcp').addEventListener('click', () => {
 $('cartesian-buttons').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const pose = poseFromMatrix(forward(project.currentJoints, project.toolLength).tcp);
+  const pose = poseFromMatrix(forward(motion.currentJoints, motion.toolLength).tcp);
   pose[button.dataset.axis] += Number(button.dataset.sign) * Number($('jog-step').value);
   moveTCP(pose);
 });
 $('tool-length').addEventListener('change', event => {
   const value = Number(event.target.value);
   if (!event.target.value.trim() || !Number.isFinite(value) || value < 0 || value > 500) {
-    event.target.value = project.toolLength;
+    event.target.value = motion.toolLength;
     toast('Enter a TCP offset between 0 and 500 mm.', true);
     return;
   }
-  project.toolLength = value;
+  motion.toolLength = value;
   changed();
   renderLive();
 });
@@ -331,7 +342,7 @@ $('reset-playback').addEventListener('click', () => {
   stop();
   elapsed = 0;
   activeTarget = null;
-  setJoints(project.startJoints);
+  setJoints(motion.startJoints);
   renderTransport();
   renderRows();
 });
@@ -354,10 +365,10 @@ $('project-name').addEventListener('change', event => {
   changed();
 });
 $('export-krl').addEventListener('click', () => {
-  if (programError || !project.targets.length) return;
-  const file = exportKRL(project);
+  if (programError || !motion.targets.length) return;
+  const file = exportKRL(motionProject(false));
   download(file.filename, file.source, 'text/plain');
-  toast('Draft KRL exported using the generic robot model.');
+  toast('Draft KRL exported.');
 });
 for (const id of ['help']) $(id).addEventListener('click', () => { stop(); $('about-dialog').showModal(); });
 for (const name of ['iso', 'top', 'front']) $(`view-${name}`).addEventListener('click', () => {
@@ -367,10 +378,13 @@ for (const name of ['iso', 'top', 'front']) $(`view-${name}`).addEventListener('
 for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], ['show-path', 'path'], ['show-grid', 'grid']]) {
   $(id).addEventListener('change', event => {
     if (!viewport) return;
-    if(object==='robot'&&!JOINTS.length)return;
+    if (object === 'robot') {
+      viewport.showRobotGraphics(event.target.checked);
+      renderLive();
+      return;
+    }
     viewport[object].visible = event.target.checked;
     if (object === 'path') viewport.markers.visible = event.target.checked;
-    if (object === 'robot') { viewport.tcpAxes.visible = event.target.checked; viewport.tcpDot.visible = event.target.checked; }
   });
 }
 document.addEventListener('keydown', event => {
@@ -379,7 +393,7 @@ document.addEventListener('keydown', event => {
   if (event.key.toLowerCase() === 't') $('teach-target').click();
   if (event.key.toLowerCase() === 'f') viewport?.fit();
 });
-$('project-name').value=project.name;$('tool-length').value=project.toolLength;
+$('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
@@ -403,20 +417,55 @@ function animate(now) {
 requestAnimationFrame(animate);
 
 function renderOperations() {
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.targets.length} locations`;
- $('operations-tree').innerHTML=`<div class="op-root">${icon('open')} ${escape(project.name)}</div>`+(JOINTS.length?`<div class="op-root">${icon('robot')} ${escape(definition(project).name)}</div>`:'')+project.targets.map(target=>`<div class="op-target ${target.id===selectedId?'active':''}" data-target="${escape(target.id)}"><small>${target.motion}</small><span>${escape(target.name)}</span></div>`).join('');
+ $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
+ $('operations-tree').innerHTML=`<div class="op-root">${icon('open')} ${escape(project.name)}</div>`+(JOINTS.length?`<div class="op-root">${icon('robot')} ${escape(robotName())}</div>`:'')+motion.targets.map(target=>`<div class="op-target ${target.id===selectedId?'active':''}" data-target="${escape(target.id)}"><small>${target.motion}</small><span>${escape(target.name)}</span></div>`).join('');
 }
+
+function selectRobot(robot) {
+  if (motion !== robot) {
+    stop();
+    motion = robot;
+    selectedId = motion.targets[0]?.id ?? null;
+    buildJog();
+    $('tool-length').value = motion.toolLength;
+    compile();
+    renderLive();
+  }
+  const libraryRobot = robot !== project;
+  selectedObject = null;
+  $('asset-properties').hidden = true;
+  $('library-robot-properties').hidden = !libraryRobot;
+  $('selection-properties').textContent = libraryRobot ? `${robot.name} · Resource v${robot.resourceVersion}` : robotName();
+  viewport?.selectLibraryRobot(libraryRobot ? robot.id : null);
+  if (libraryRobot) {
+    $('library-robot-name').value = robot.name;
+    placementFields.forEach((key, index) => { $(`library-robot-${key}`).value = robot.pose[index]; });
+  }
+  renderObjects();
+}
+
 function selectObject(id,path='') {
  selectedObject={id,path};viewport?.selectObject(id,path);renderObjects();
  const asset=project.geometry.find(a=>a.id===id);if(!asset)return;
  const entry=viewport?.assets.get(id);const node=entry?.nodes.find(n=>n.path===path);
  $('selection-properties').textContent=`${node?.name??asset.name} · ${Math.round(asset.triangles??0).toLocaleString()} triangles${asset.metadata?` · JT ${asset.metadata.version}`:''}`;
+ $('library-robot-properties').hidden = true;
  $('asset-properties').hidden=false;$('asset-name').value=asset.name;$('asset-units').value=asset.units;$('asset-up').value=asset.upAxis;
  ['x','y','z','a','b','c'].forEach((key,i)=>{$(`asset-${key}`).value=i<3?asset.position[i]:asset.rotation[i-3];});
 }
 function renderObjects() {
  const filter=$('object-filter').value.trim().toLowerCase();
- let html=JOINTS.length?`<div class="object-row" data-builtin="robot">${icon('robot')} <span class="node-label">${escape(definition(project).name)}</span><small>${definition(project).joints.length} DOF</small></div>`:'';
+ const local = definition(project);
+ let html = local.joints.length && local.name.toLowerCase().includes(filter)
+   ? `<button class="object-row robot-row ${motion === project ? 'active' : ''}" data-local-robot aria-pressed="${motion === project}">${icon('robot')}<span class="node-label">${escape(local.name)}</span><small>${local.joints.length} DOF</small></button>`
+   : '';
+ for (const robot of project.libraryRobots ?? []) {
+   if (!robot.name.toLowerCase().includes(filter)) continue;
+   html += `<div class="object-row library-robot-row ${motion === robot ? 'active' : ''}" data-library-robot="${escape(robot.id)}">
+     <input type="checkbox" data-robot-visible aria-label="Show ${escape(robot.name)}"${robot.visible ? ' checked' : ''}>
+     <button class="robot-row" data-select-robot aria-pressed="${motion === robot}">${icon('robot')}<span class="node-label">${escape(robot.name)}</span><small>v${robot.resourceVersion}</small></button>
+   </div>`;
+ }
  for(const asset of project.geometry??[]) {
   const entry=viewport?.assets.get(asset.id);const open=expandedFiles.has(asset.id)||filter;
   html+=`<div class="object-file"><div class="object-row ${selectedObject?.id===asset.id&&!selectedObject.path?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.format.toUpperCase()}</small></div>`;
@@ -434,25 +483,35 @@ function renderObjects() {
   }
   html+='</div>';
  }
- if(!project.geometry?.length)html+='<p class="empty-hint">Import a JT, GLB or STL.<br>Assembly components appear here.</p>';
+ if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
  $('object-tree').innerHTML=html;
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.targets.length} locations`;
+ $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
 }
 async function replaceStudy(candidate) {
  candidate=upgradeProject(candidate);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
   viewportAttempted=true;
-  try{viewport=new Viewport($('viewport'),selectTarget);viewport.station.visible=false;viewport.grid.visible=false;viewport.onObjectSelect=(id,path)=>selectObject(id,path);}
+  try{viewport=new Viewport($('viewport'),selectTarget);viewport.station.visible=false;viewport.grid.visible=false;viewport.onObjectSelect=selectObject;
+   viewport.onRobotSelect=id=>{const robot=project.libraryRobots?.find(entry=>entry.id===id);if(robot)selectRobot(robot);};}
   catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
- project=candidate;selectedId=project.targets[0]?.id??null;selectedObject=null;
+ for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
+ viewport?.highlight(null);
+ project=candidate;motion=project;selectedId=motion.targets[0]?.id??null;selectedObject=null;
  expandedFiles.clear();expandedNodes.clear();$('object-filter').value='';$('selection-properties').textContent='No object selected.';
  buildJog();await viewport?.setModel(definition(project));
  for(let i=0;i<project.geometry.length;i++)await viewport?.addAsset(project.geometry[i],scenes[i]);
- $('project-name').value=project.name;$('tool-length').value=project.toolLength;$('asset-properties').hidden=true;
- compile();renderLive();renderObjects();viewport?.resize();viewport?.fit();
+ const robots = project.libraryRobots ?? [];
+ if (viewport && robots.length) {
+   const loaded = await Promise.allSettled(robots.map(robot => viewport.addLibraryRobot(robot)));
+   if (loaded.some(result => result.status === 'rejected')) toast('Some library robot meshes could not be loaded. Reopen the Study to retry.', true);
+ }
+ $('project-name').value=project.name;$('tool-length').value=motion.toolLength;$('asset-properties').hidden=true;$('library-robot-properties').hidden=true;
+ compile();renderLive();renderObjects();
+ if (!JOINTS.length && robots.length) selectRobot(robots[0]);
+ viewport?.resize();viewport?.fit();
 }
 async function applyMechanism(model) {
  stop();
@@ -461,17 +520,48 @@ async function applyMechanism(model) {
   const asset=project.geometry.find(a=>a.id===model.assetId);
   model.baseMatrix=viewport.placement(asset).toArray();viewport.bindModel(model);
  }
- project.robot=model;project.model=model.id;project.version=3;project.mechanismId=crypto.randomUUID();
- project.currentJoints=[...model.home];project.startJoints=[...model.home];project.targets=[];
+ project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();
+ motion=project;
+ motion.currentJoints=[...model.home];motion.startJoints=[...model.home];motion.targets=[];
+ selectedId=null;
+ $('tool-length').value = motion.toolLength;
  buildJog();await viewport?.setModel(model);changed();renderLive();renderObjects();viewport?.fit();
+ selectRobot(project);
  toast('Mechanism applied. Jog each joint to verify the link bindings and direction.');
 }
 const editor=new KinematicsEditor({getProject:()=>project,getViewport:()=>viewport,onApply:applyMechanism,download});
 $('open-kinematics').onclick=()=>{stop();editor.open(selectedObject?.id);};
-$('load-kuka').onclick=async()=>{
- if(JOINTS.length&&!window.confirm('Load the KR 60 HA model and clear the current motion targets? Imported cell geometry stays in the study.'))return;
- await applyMechanism(structuredClone(KR60HA));
+const libraryDialog = $('global-libraries-dialog');
+const resourceList = $('library-resource-list');
+for (const resource of ROBOT_RESOURCES) {
+  const option = new Option(`${resource.model.name} · v${resource.version}`, `${resource.id}@${resource.version}`);
+  resourceList.add(option);
+}
+$('open-global-libraries').onclick=()=>{stop();libraryDialog.showModal();};
+$('insert-library-robot').onclick=async()=>{
+  const button = $('insert-library-robot');
+  const [id, version] = resourceList.value.split('@');
+  const robots = project.libraryRobots ?? [];
+  try {
+    button.disabled = true;
+    const robot = createLibraryRobot(robotResource(id, Number(version)), robots, Boolean(project.mechanismId));
+    await viewport?.addLibraryRobot(robot);
+    project.version = 4;
+    project.libraryRobots = [...robots, robot];
+    libraryDialog.close();
+    selectRobot(robot);
+    persist();
+    viewport?.fit();
+  } catch (error) {
+    $('library-error').textContent = error.message;
+    $('library-error').hidden = false;
+  } finally {
+    button.disabled = false;
+  }
 };
+libraryDialog.addEventListener('close', () => { $('library-error').hidden = true; });
+libraryDialog.addEventListener('cancel', event => { if ($('insert-library-robot').disabled) event.preventDefault(); });
+$('close-library').onclick=()=>{if(!$('insert-library-robot').disabled)libraryDialog.close();};
 $('import-geometry').onclick=()=>{stop();$('geometry-file').click();};
 $('geometry-file').onchange=async event=>{
  const files=[...event.target.files];if(!files.length)return;
@@ -496,6 +586,18 @@ $('geometry-file').onchange=async event=>{
 $('object-filter').oninput=renderObjects;
 $('operations-tree').onclick=event=>{const row=event.target.closest('[data-target]');if(row){selectTarget(row.dataset.target);renderOperations();}};
 $('object-tree').onclick=event=>{
+ if (event.target.closest('[data-local-robot]')) { selectRobot(project); return; }
+ const robotRow = event.target.closest('[data-library-robot]');
+ if (robotRow) {
+   const robot = project.libraryRobots.find(entry => entry.id === robotRow.dataset.libraryRobot);
+   if (event.target.matches('[data-robot-visible]')) {
+     robot.visible = event.target.checked;
+     viewport?.updateLibraryRobot(robot, motion === robot);
+     if (motion === robot && !$('library-robot-properties').hidden) viewport?.selectLibraryRobot(robot.id);
+     persist();
+   } else selectRobot(robot);
+   return;
+ }
  const row=event.target.closest('[data-asset]');if(!row)return;
  const asset=project.geometry.find(a=>a.id===row.dataset.asset);if(!asset)return;
  if(event.target.closest('[data-expand-file]')){expandedFiles.has(asset.id)?expandedFiles.delete(asset.id):expandedFiles.add(asset.id);renderObjects();}
@@ -504,13 +606,38 @@ $('object-tree').onclick=event=>{
  else if(event.target.matches('[data-node-visible]')){asset.hiddenNodes=asset.hiddenNodes.filter(p=>p!==row.dataset.path);if(!event.target.checked)asset.hiddenNodes.push(row.dataset.path);viewport?.placeAsset(asset.id);persist();}
  else selectObject(asset.id,row.dataset.path??'');
 };
+$('library-robot-form').onsubmit=event=>{
+ event.preventDefault();
+ if (motion === project) return;
+ const name = $('library-robot-name').value.trim();
+ const coordinates = placementFields.map(key => $(`library-robot-${key}`).value);
+ const pose = coordinates.map(Number);
+ if (!name || coordinates.some(value => !value.trim()) || pose.some(n => !Number.isFinite(n) || Math.abs(n) > 1e8)) {
+   toast('Enter a name and finite placement coordinates.', true);
+   return;
+ }
+ motion.name = name;
+ motion.pose = pose;
+ buildJog();
+ selectRobot(motion);
+ changed();
+ renderLive();
+};
+$('remove-library-robot').onclick=()=>{
+ if (motion === project || !window.confirm(`Remove “${motion.name}” and its motion targets from this Study?`)) return;
+ stop();
+ viewport?.removeLibraryRobot(motion.id);
+ project.libraryRobots = project.libraryRobots.filter(robot => robot !== motion);
+ selectRobot(project.mechanismId ? project : project.libraryRobots[0] ?? project);
+ persist();
+};
 $('asset-apply').onclick=()=>{
  const asset=project.geometry.find(a=>a.id===selectedObject?.id);if(!asset)return;
  const pose=['x','y','z','a','b','c'].map(key=>Number($(`asset-${key}`).value));
  if(pose.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8)){toast('Enter finite placement coordinates.',true);return;}
  if(project.robot?.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
- if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();compile();renderLive();}
+ if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,project.toolLength,motion===project);compile();renderLive();}
  viewport?.placeAsset(asset.id);renderObjects();persist();
 };
 $('asset-remove').onclick=async()=>{
