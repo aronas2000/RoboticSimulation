@@ -1,5 +1,6 @@
 import { HOME, JOINTS, MODEL_ID } from './robot.js';
 import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
+import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 
 export const STORAGE_KEY = 'robotic-simulation.project.v1';
 export function createDemo() {
@@ -31,13 +32,7 @@ export function validateJoints(joints, model = {joints:JOINTS}) {
   return [...joints];
 }
 
-export function validateProject(input) {
-  if (!input || ![1,2,3].includes(input.version)) throw new Error('Unsupported study version.');
-  if(input.version===1 && input.model!==MODEL_ID)throw new Error('Unsupported v1 robot.');
-  const empty=input.version===3&&input.model==='empty';
-  const model=empty?EMPTY:validateDefinition(definition(input));
-  if(empty&&(input.robot!=null||input.targets?.length||input.toolLength!==0))throw new Error('An empty cell cannot contain robot motion.');
-  if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 64) throw new Error('The study name must contain 1–64 characters.');
+function validateMotion(input, model) {
   if (typeof input.toolLength !== 'number' || !Number.isFinite(input.toolLength) || input.toolLength < 0 || input.toolLength > 500) throw new Error('Tool length must be between 0 and 500 mm.');
   if (!Array.isArray(input.targets) || input.targets.length > 500) throw new Error('A study can contain up to 500 targets.');
   const ids = new Set();
@@ -50,7 +45,39 @@ export function validateProject(input) {
     if (typeof target.speed !== 'number' || !Number.isFinite(target.speed) || target.speed < 1 || target.speed > max) throw new Error(`Invalid speed for ${target.name}.`);
     return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model) };
   });
-  const result = { version: input.version, model: input.model, name: input.name, toolLength: input.toolLength, startJoints: validateJoints(input.startJoints, model), currentJoints: validateJoints(input.currentJoints, model), targets };
+  return { toolLength: input.toolLength, startJoints: validateJoints(input.startJoints, model), currentJoints: validateJoints(input.currentJoints, model), targets };
+}
+
+function validateLibraryRobots(robots, mechanismId) {
+  if (!Array.isArray(robots) || robots.length > MAX_LIBRARY_ROBOTS) throw new Error(`A Study supports up to ${MAX_LIBRARY_ROBOTS} library robots.`);
+  const ids = new Set([mechanismId]);
+  return robots.map(robot => {
+    if (!robot || typeof robot.id !== 'string' || !robot.id || robot.id.length > 80 || ids.has(robot.id)) throw new Error('Robot instance IDs must be unique and nonempty.');
+    ids.add(robot.id);
+    const resource = robotResource(robot.resourceId, robot.resourceVersion);
+    if (typeof robot.name !== 'string' || !robot.name.trim() || robot.name.length > 64) throw new Error('Robot names must contain 1–64 characters.');
+    if (!Array.isArray(robot.pose) || robot.pose.length !== 6 || robot.pose.some(n => !Number.isFinite(n) || Math.abs(n) > 1e8)) throw new Error('Invalid robot placement.');
+    return {
+      id: robot.id,
+      resourceId: resource.id,
+      resourceVersion: resource.version,
+      name: robot.name,
+      pose: [...robot.pose],
+      visible: robot.visible !== false,
+      ...validateMotion(robot, resource.model),
+    };
+  });
+}
+
+export function validateProject(input) {
+  if (!input || ![1,2,3,4].includes(input.version)) throw new Error('Unsupported study version.');
+  if (input.version < 4 && input.libraryRobots !== undefined) throw new Error('Library robot instances require Study version 4.');
+  if(input.version===1 && input.model!==MODEL_ID)throw new Error('Unsupported v1 robot.');
+  const empty=input.version>=3&&input.model==='empty';
+  const model=empty?EMPTY:validateDefinition(definition(input));
+  if(empty&&(input.robot!=null||input.targets?.length||input.toolLength!==0))throw new Error('An empty cell cannot contain robot motion.');
+  if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 64) throw new Error('The study name must contain 1–64 characters.');
+  const result = { version: input.version, model: input.model, name: input.name, ...validateMotion(input, model) };
   if(input.version>=2) {
     result.robot=empty?null:model;
     if(!Array.isArray(input.geometry)||input.geometry.length>50)throw new Error('A study supports up to 50 geometry files.');
@@ -68,11 +95,12 @@ export function validateProject(input) {
     if(model.assetId&&!assetIds.has(model.assetId))throw new Error('The mechanism geometry is missing.');
     for(const b of model.bindings??[])if(typeof b.path!=='string'||!Number.isInteger(b.joint)||b.joint<0||b.joint>=model.joints.length||!Array.isArray(b.reference)||b.reference.length!==16||b.reference.some(x=>!Number.isFinite(x)))throw new Error('Invalid link binding.');
   }
-  if(input.version===3){
+  if(input.version>=3){
     if(input.units!=='mm')throw new Error('Studies currently use millimeters and degrees.');
     if(typeof input.worldFrameId!=='string'||!input.worldFrameId||input.worldFrameId.length>80)throw new Error('The Study needs a world frame identity.');
     if(!empty&&(typeof input.mechanismId!=='string'||!input.mechanismId||input.mechanismId.length>80))throw new Error('The mechanism needs an instance identity.');
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
+    if (input.version===4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId);
   }
   return result;
 }
@@ -91,7 +119,7 @@ export function createKukaStudy() {
 }
 export function upgradeProject(input) {
  const project=validateProject(input);
- return {...project,version:3,robot:project.model==='empty'?null:definition(project),geometry:project.geometry??[],units:'mm',worldFrameId:project.worldFrameId??crypto.randomUUID(),mechanismId:project.model==='empty'?null:project.mechanismId??crypto.randomUUID()};
+ return {...project,version:Math.max(3,project.version),robot:project.model==='empty'?null:definition(project),geometry:project.geometry??[],units:'mm',worldFrameId:project.worldFrameId??crypto.randomUUID(),mechanismId:project.model==='empty'?null:project.mechanismId??crypto.randomUUID()};
 }
 
 export function createBlankStudy(name='Untitled Study') {
@@ -106,5 +134,9 @@ export function duplicateStudy(input,name) {
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
  if(project.robot?.assetId)project.robot.assetId=assets.get(project.robot.assetId);
  project.targets.forEach(t=>{t.id=crypto.randomUUID();});
+ for (const robot of project.libraryRobots ?? []) {
+  robot.id = crypto.randomUUID();
+  robot.targets.forEach(target => { target.id = crypto.randomUUID(); });
+ }
  return validateProject(project);
 }

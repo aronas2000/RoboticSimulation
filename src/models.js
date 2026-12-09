@@ -4,11 +4,13 @@ export const GENERIC = {
  joints:[joint('A1',[0,0,1],[0,0,.32],-170,170),joint('A2',[0,1,0],[.12,0,.2],-125,35),joint('A3',[0,1,0],[.62,0,0],-120,155),joint('A4',[1,0,0],[.54,0,0],-185,185),joint('A5',[0,1,0],[.1,0,0],-120,120),joint('A6',[1,0,0],[.1,0,0],-350,350)],
  flangeOffset:[.08,0,0],flangeABC:[0,90,0],
 };
-export const KR60HA = {
+// Version 1 library instances resolve this definition even when later revisions exist.
+export const KR60HA_V1 = {
  id:'kuka-kr60-ha',name:'KUKA KR 60 HA',source:'ROS-Industrial KR60 HA model (isys-vision, pinned a4d1b812)',home:[0,-90,90,0,0,0],
  joints:[joint('A1',[0,0,-1],[0,0,0],-185,185,128),joint('A2',[0,1,0],[.35,0,.815],-135,35,102),joint('A3',[0,1,0],[.85,0,0],-120,158,128),joint('A4',[-1,0,0],[.465,0,.145],-350,350,260),joint('A5',[0,1,0],[.355,0,0],-119,119,245),joint('A6',[-1,0,0],[.17,0,0],-350,350,322)],
  flangeOffset:[0,0,0],flangeABC:[0,90,0],visual:'kuka-kr60-ha',
 };
+export const KR60HA = KR60HA_V1;
 export const EMPTY = {id:'empty',name:'No robot',home:[],joints:[],flangeOffset:[0,0,0],flangeABC:[0,0,0]};
 export function definition(project) {
  if(project.model==='empty')return EMPTY;
