@@ -125,6 +125,46 @@ test('database Studies and geometry are scoped to authenticated visitors',async(
  assert.equal((await request('/studies','POST',{name:'Cross-site'},'owner-a',{Origin:'https://another.test'})).status,403);
 });
 
+test('catalog rename and deletion respect ownership, saved revisions and shared geometry', async () => {
+ const { request, env } = fixture();
+ const bytes = new Uint8Array([4, 2]), assetRef = await hash(bytes);
+ const uploaded=await worker.fetch(new Request(`https://simulation.test/api/assets/${assetRef}`,{
+  method:'PUT',headers:{'oai-authenticated-user-id':'owner-a','Content-Length':String(bytes.length)},body:bytes,
+ }),env);
+ assert.equal(uploaded.status,201);
+ const document = createBlankStudy('Original');
+ document.geometry = [{ id:'mesh', name:'Shared', assetRef, units:'mm', upAxis:'Z', position:[0,0,0], rotation:[0,0,0], visible:true, hiddenNodes:[] }];
+ const created = await request('/studies', 'POST', { document });
+ const copy = await request('/studies', 'POST', { document: duplicateStudy(document, 'Keep') });
+ assert.equal(created.status, 201);
+ assert.equal(copy.status, 201);
+ const id = created.body.study.id, path = `/studies/${id}`;
+ const rename = { name: '  New workcell  ', baseRevision: 1 };
+ assert.equal((await request(path, 'PATCH', rename, 'owner-b')).status, 404);
+ assert.equal((await request(path, 'PATCH', { ...rename, name: ' ' })).status, 400);
+ const draft = { baseRevision: 1, editSequence: 1, sessionId: 'tab-a', document };
+ assert.equal((await request(path + '/draft', 'PUT', draft)).status, 200);
+ const renamed = await request(path, 'PATCH', rename);
+ assert.equal(renamed.status, 200);
+ assert.equal(renamed.body.study.revision, 2);
+ assert.equal(renamed.body.document.name, 'New workcell');
+ assert.deepEqual(renamed.body.document.geometry, document.geometry);
+ const reopened = (await request(path)).body;
+ assert.equal(reopened.document.name, 'New workcell');
+ assert.equal(reopened.draft.baseRevision, 1);
+ assert.equal((await request(path, 'PATCH', rename)).status, 409);
+ assert.equal((await request(path + '?revision=1', 'DELETE')).status, 409);
+ assert.equal((await request(path + '?revision=2', 'DELETE', undefined, 'owner-b')).status, 404);
+ assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM study_revisions WHERE study_id=?').get(id).n, 2);
+ assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM study_drafts WHERE study_id=?').get(id).n, 1);
+ assert.equal((await request(path + '?revision=2', 'DELETE')).status, 200);
+ assert.equal((await request(path)).status, 404);
+ assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM study_revisions WHERE study_id=?').get(id).n, 0);
+ assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM study_drafts WHERE study_id=?').get(id).n, 0);
+ assert.deepEqual((await request('/studies')).body.studies.map(study=>study.name), ['Keep']);
+ assert.equal((await request(`/assets/${assetRef}`)).status, 200);
+});
+
 test('cloud recovery drafts do not overwrite saved Studies and obsolete writes are rejected',async()=>{
  const {request}=fixture();const created=await request('/studies','POST',{name:'Saved cell'}),id=created.body.study.id;
  const document={...created.body.document,name:'Recovered edit'};

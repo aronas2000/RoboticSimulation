@@ -1,4 +1,5 @@
 import './style.css';
+import './welcome.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -673,6 +674,7 @@ drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center'
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome)$('robot-center').hidden=true;else requestAnimationFrame(()=>viewport?.resize());
+ if(welcome)$('robot-center').hidden=true;
+ else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 await studies.init();
