@@ -1,3 +1,4 @@
+import { definition } from './models.js';
 import { forward, poseFromMatrix } from './robot.js';
 import { validateProject } from './project.js';
 
@@ -11,10 +12,12 @@ export function programName(name) {
 
 export function exportKRL(input) {
   const project = validateProject(input);
+  const model=definition(project);
+  if(model.joints.length!==6||model.joints.some(j=>j.type!=='revolute'))throw new Error('KRL export requires a six-axis revolute robot.');
   const name = programName(project.name);
   const lines = [
     '&ACCESS RVP', '&REL 1', `DEF ${name}()`,
-    '; DRAFT - GENERIC 6R KINEMATICS, NOT A VALIDATED KUKA MODEL',
+    model.id==='generic-6r-v1'?'; DRAFT - GENERIC 6R KINEMATICS, NOT A VALIDATED KUKA MODEL':`; DRAFT - ${comment(model.name)} - CONTROLLER VERIFICATION REQUIRED`,
     '; Review axis conventions, robot geometry, tool/base and configuration.',
     '; Cartesian S/T and external axes are not generated.',
     '; Simulation timings do not emulate a KUKA controller.',
@@ -29,7 +32,7 @@ export function exportKRL(input) {
     if (target.motion === 'PTP') {
       lines.push(`BAS (#VEL_PTP,${number(target.speed)})`, `PTP ${axis(target.joints)}`);
     } else {
-      const pose = poseFromMatrix(forward(target.joints, project.toolLength).tcp);
+      const pose = poseFromMatrix(forward(target.joints, project.toolLength, model).tcp);
       const fields = Object.entries(pose).map(([key, value]) => `${key.toUpperCase()} ${number(value)}`).join(', ');
       lines.push(`$VEL.CP = ${(target.speed / 1000).toFixed(4)}`, `LIN {${fields}}`);
     }

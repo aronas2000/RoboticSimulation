@@ -1,0 +1,6 @@
+{
+  "upstream": "filestar/ferrojt",
+  "revision": "3cf13e72d2199fbf5877b0efcd120e22661c92d3",
+  "source_sha256": "60261862b294671100e2a26447eae58c339935374a240c46bfcbbdab99349725",
+  "wasm_sha256": "ca6eb378cd11205084c56b150806b614d40be525d3325eab1101643aa80702d3"
+}

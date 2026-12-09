@@ -3,3 +3,9 @@ dist/
 .DS_Store
 *.log
 test-results/
+.wrangler/
+.sites-runtime/
+.env
+.env.*
+.dev.vars*
+tools/jt-decoder/target/
