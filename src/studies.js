@@ -21,7 +21,8 @@ export class Studies {
    cache:{save:savePending,clear:clearPending},
   });
   for(const id of ['welcome-new','file-new'])$(id).onclick=()=>this.newDialog();
-  for(const id of ['welcome-open','open-project','file-open','welcome-button'])$(id).onclick=()=>this.welcome();
+  for(const id of ['open-project','file-open','welcome-button'])$(id).onclick=()=>this.welcome();
+  $('welcome-open').onclick=()=>$('study-search').focus();
   for(const id of ['save-project','file-save'])$(id).onclick=()=>this.save();
   $('file-save-as').onclick=()=>this.newDialog(true);
   $('file-close').onclick=()=>this.close();
@@ -29,17 +30,27 @@ export class Studies {
   $('refresh-studies').onclick=()=>this.refresh();
   $('study-search').oninput=()=>this.renderCatalog();
   document.querySelectorAll('[data-study-filter]').forEach(button=>button.onclick=()=>{
-   this.filter=button.dataset.studyFilter;document.querySelectorAll('[data-study-filter]').forEach(b=>b.classList.toggle('active',b===button));this.renderCatalog();
+   this.filter=button.dataset.studyFilter;
+   document.querySelectorAll('[data-study-filter]').forEach(b=>{
+    b.classList.toggle('active',b===button);
+    b.setAttribute('aria-pressed',String(b===button));
+   });
+   this.renderCatalog();
   });
   $('study-list').onclick=event=>{
    const row=event.target.closest('[data-study]');if(!row)return;
    if(event.target.closest('[data-favorite]'))this.favorite(row.dataset.study);
+   else if(event.target.closest('[data-rename-study]'))this.manageDialog(row.dataset.study,'rename');
+   else if(event.target.closest('[data-delete-study]'))this.manageDialog(row.dataset.study,'delete');
    else if(event.target.closest('[data-open-study]'))this.open(row.dataset.study);
   };
   $('study-list').ondblclick=event=>{if(event.target.closest('button'))return;const row=event.target.closest('[data-study]');if(row)this.open(row.dataset.study);};
   $('new-study-form').onsubmit=event=>{event.preventDefault();this.create();};
   $('cancel-new-study').onclick=()=>$('new-study-dialog').close();
   $('new-study-dialog').addEventListener('cancel',event=>{if(this.busy)event.preventDefault();});
+  $('manage-study-form').onsubmit=event=>{event.preventDefault();this.manageStudy();};
+  $('cancel-manage-study').onclick=()=>$('manage-study-dialog').close();
+  $('manage-study-dialog').addEventListener('cancel',event=>{if(this.busy)event.preventDefault();});
   $('recover-legacy').onclick=()=>this.recoverLegacy();
   addEventListener('beforeunload',event=>{if(this.session.dirty){this.session.buffer().catch(()=>{});event.preventDefault();event.returnValue='';}});
   addEventListener('online',()=>{if(this.session.dirty)this.session.writeDraft().catch(error=>this.report(error));if(!$('welcome-page').hidden)this.refresh();});
@@ -78,8 +89,78 @@ export class Studies {
   if(this.filter==='recent')rows=[...rows].sort((a,b)=>Number(b.favorite)-Number(a.favorite)||new Date(b.last_opened_at??b.updated_at)-new Date(a.last_opened_at??a.updated_at)).slice(0,15);
   $('catalog-message').hidden=rows.length>0;
   $('catalog-message').textContent=query?'No matching Studies.':this.filter==='favorites'?'Star a Study to keep it in Favorites.':'No Studies yet. Create a New Study to begin.';
-  $('study-list').innerHTML=rows.map(study=>`<tr data-study="${escape(study.id)}"><td><button class="favorite-button ${study.favorite?'is-favorite':''}" data-favorite aria-label="${study.favorite?'Remove':'Add'} ${escape(study.name)} ${study.favorite?'from':'to'} favorites" aria-pressed="${study.favorite}">${study.favorite?'★':'☆'}</button></td><td><button class="study-name" data-open-study>${escape(study.name)}</button><small class="study-row-details">${study.units} · Revision ${study.revision}${study.has_draft?' · Recovery available':''}</small></td><td>${escape(date(study.updated_at))}</td><td><button class="open-study-row" data-open-study>Open</button></td></tr>`).join('');
+  $('study-list').innerHTML=rows.map(study=>{
+   const name=escape(study.name);
+   return `<tr data-study="${escape(study.id)}">
+     <td><button class="favorite-button ${study.favorite?'is-favorite':''}" data-favorite aria-label="${study.favorite?'Remove':'Add'} ${name} ${study.favorite?'from':'to'} favorites" aria-pressed="${study.favorite}">${study.favorite?'★':'☆'}</button></td>
+     <td><button class="study-name" data-open-study>${name}</button><small class="study-row-details">${study.units} · Revision ${study.revision}${study.has_draft?' · Recovery available':''}</small></td>
+     <td>${escape(date(study.updated_at))}</td>
+     <td><div class="study-row-actions">
+       <button class="open-study-row" data-open-study>Open</button>
+       <button class="study-icon-button" data-rename-study title="Rename" aria-label="Rename ${name}"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+       <button class="study-icon-button" data-delete-study title="Delete" aria-label="Delete ${name}"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+     </div></td>
+   </tr>`;
+  }).join('');
   $('study-total').textContent=`${this.catalog.length} ${this.catalog.length===1?'Study':'Studies'}`;
+ }
+ manageDialog(id,action){
+  if(this.busy)return;
+  const study=this.catalog.find(entry=>entry.id===id);
+  if(!study)return;
+  this.management={study,action};
+  const rename=action==='rename', input=$('manage-study-name');
+  $('manage-study-title').textContent=rename?'Rename Study':'Delete Study';
+  $('manage-study-field').hidden=!rename;
+  $('delete-study-description').hidden=rename;
+  $('delete-study-name').textContent=study.name;
+  $('confirm-manage-study').textContent=rename?'Rename':'Delete Study';
+  $('confirm-manage-study').classList.toggle('danger',!rename);
+  $('manage-study-error').hidden=true;
+  input.required=rename;input.disabled=!rename;input.value=study.name;
+  $('manage-study-dialog').showModal();
+  if(rename){input.focus();input.select();}
+  else $('cancel-manage-study').focus();
+ }
+ async manageStudy(){
+  if(this.busy||!this.management)return;
+  const {study,action}=this.management, rename=action==='rename';
+  const name=$('manage-study-name').value.trim();
+  const confirm=$('confirm-manage-study'), cancel=$('cancel-manage-study');
+  const errorBox=$('manage-study-error');
+  this.busy=true;confirm.disabled=cancel.disabled=true;errorBox.hidden=true;
+  try{
+   await this.session.enqueue(async()=>{
+    const record=this.session.record;
+    if(rename){
+     const result=await this.store.rename(study.id,name,study.revision);
+     if(record?.id===study.id&&record.revision===study.revision){
+      this.session.record=result.study;
+      this.getDocument().name=result.study.name;
+      $('project-name').value=result.study.name;
+      if(this.session.dirty)this.session.markDirty();
+      else this.session.emit();
+     }
+    }else{
+     await this.store.deleteStudy(study.id,study.revision);
+     if(record?.id===study.id)this.session.cancelTimers();
+    }
+   });
+   if(!rename){
+    if(this.session.record?.id===study.id)await this.session.detach();
+    await clearPending(study.id).catch(()=>{});
+   }
+   $('manage-study-dialog').close();
+   await this.refresh();
+   this.toast(rename?'Study renamed.':'Study deleted.');
+   this.busy=false;
+   const row=$('study-list').querySelector(`[data-study="${CSS.escape(study.id)}"]`);
+   (rename&&row?row.querySelector('[data-rename-study]'):$('study-search')).focus();
+  }catch(error){
+   if(error.status===409||error.status===404)await this.refresh();
+   errorBox.textContent=error.status===409?'The Study changed. Close this dialog and try again with the refreshed list.':error.message;
+   errorBox.hidden=false;
+  }finally{this.busy=false;confirm.disabled=cancel.disabled=false;}
  }
  async favorite(id){try{const study=this.catalog.find(s=>s.id===id);await this.store.favorite(id,!study.favorite);study.favorite=!study.favorite;this.renderCatalog();}catch(error){this.report(error);}}
  async mayLeave(){

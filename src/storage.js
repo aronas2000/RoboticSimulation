@@ -55,6 +55,12 @@ export class StudyStore {
  async draft(id,body){return (await this.request(`/studies/${id}/draft`,{method:'PUT',body:JSON.stringify({...body,document:await this.prepare(body.document)})})).json();}
  async discardDraft(id,sessionId,through=Number.MAX_SAFE_INTEGER){await this.request(`/studies/${id}/draft?session=${encodeURIComponent(sessionId)}&through=${through}`,{method:'DELETE'});}
  async favorite(id,favorite){await this.request(`/studies/${id}/favorite`,{method:'PATCH',body:JSON.stringify({favorite})});}
+ async rename(id,name,baseRevision){
+  return (await this.request(`/studies/${id}`,{method:'PATCH',body:JSON.stringify({name,baseRevision})})).json();
+ }
+ async deleteStudy(id,revision){
+  await this.request(`/studies/${id}?revision=${revision}`,{method:'DELETE'});
+ }
 }
 function database(){return new Promise((resolve,reject)=>{
  const request=indexedDB.open('robotic-simulation-studies',2);

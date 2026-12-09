@@ -143,16 +143,34 @@ async function api(request,env){
   await db.prepare('UPDATE studies SET last_opened_at=? WHERE id=? AND owner_id=?').bind(timestamp(),id,owner).run();
   return json({study:studyResult(row),document:JSON.parse(row.document_json),draft:draft?{sessionId:draft.session_id,baseRevision:draft.base_revision,editSequence:draft.edit_sequence,updated_at:draft.updated_at,document:JSON.parse(draft.document_json)}:null});
  }
- if(request.method==='PUT'){
+ if(request.method==='DELETE'){
+  const base=Number(url.searchParams.get('revision'));
+  if(!Number.isSafeInteger(base)||base<1)fail(400,'A Study revision is required.');
+  const current='SELECT id FROM studies WHERE id=? AND owner_id=? AND revision=?';
+  const results=await db.batch([
+   db.prepare(`DELETE FROM study_drafts WHERE study_id IN (${current})`).bind(id,owner,base),
+   db.prepare(`DELETE FROM study_revisions WHERE study_id IN (${current})`).bind(id,owner,base),
+   db.prepare('DELETE FROM studies WHERE id=? AND owner_id=? AND revision=?').bind(id,owner,base),
+  ]);
+  if(!results[2].meta.changes)fail(409,'The Study changed. Refresh the list before deleting it.');
+  return json({ok:true});
+ }
+ if(request.method==='PUT'||request.method==='PATCH'){
   const body=await readJSON(request),base=body.baseRevision;
   if(!Number.isInteger(base)||base!==row.revision)fail(409,'This Study changed in another session. Reopen it or use Save As to keep your changes separately.');
-  const {document,text}=await documentForDatabase(body.document,db,owner),now=timestamp();
+  const rename=request.method==='PATCH';
+  const name=typeof body.name==='string'?body.name.trim():'';
+  if(rename&&(!name||name.length>64))fail(400,'The Study name must contain 1–64 characters.');
+  const renamed=rename?{...JSON.parse(row.document_json),name}:null;
+  if(rename&&name===row.name)return json({study:studyResult(row),document:renamed});
+  const {document,text}=rename?{document:renamed,text:JSON.stringify(renamed)}:await documentForDatabase(body.document,db,owner);
+  const now=timestamp();
   const results=await db.batch([
    db.prepare('INSERT INTO study_revisions(study_id,revision,document_json,created_at) SELECT id,revision+1,?,? FROM studies WHERE id=? AND owner_id=? AND revision=?').bind(text,now,id,owner,base),
    db.prepare('UPDATE studies SET name=?,document_json=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?').bind(document.name,text,now,id,owner,base),
   ]);
   if(!results[1].meta.changes)fail(409,'A newer Study revision was saved. Use Save As to retain your changes.');
-  if(body.sessionId){
+  if(!rename&&body.sessionId){
    const sid=sessionId(body.sessionId);
    await db.prepare('DELETE FROM study_drafts WHERE study_id=? AND session_id=? AND edit_sequence<=?').bind(id,sid,body.editSequence??0).run();
   }
