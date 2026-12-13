@@ -11,7 +11,12 @@ import { forward } from '../src/robot.js';
 // Exercise the production SQL with SQLite, rather than replacing the persistence
 // logic with a mock document store. D1 uses SQLite and atomic ordered batches.
 class D1 {
- constructor(){this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');this.sqlite.exec(readFileSync(new URL('../drizzle/0000_studies.sql',import.meta.url),'utf8'));}
+ constructor(){
+  this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');
+  for(const file of ['0000_studies.sql','0001_global_libraries.sql']){
+   this.sqlite.exec(readFileSync(new URL(`../drizzle/${file}`,import.meta.url),'utf8'));
+  }
+ }
  prepare(sql){const statement=this.sqlite.prepare(sql);let values=[];const query={
   bind(...args){values=args;return query;},
   async first(){return statement.get(...values)??null;},
@@ -114,6 +119,63 @@ test('Study API persists create/save/open and rejects stale revisions without pa
  result=await request(`/studies/${id}`);assert.equal(result.body.document.name,'Renamed cell');
  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM study_revisions WHERE study_id=?').get(id).n,2);
  const catalog=await request('/studies');assert.equal(catalog.body.studies[0].name,'Renamed cell');
+});
+
+test('private robot versions survive publication, archive, and independent Study saves', async () => {
+ const {request,env}=fixture();
+ const v1Fields={name:'Welding KR 60 HA',category:'Welding',home:[10,-90,90,0,0,0]};
+ assert.equal((await request('/library','POST',v1Fields,null)).status,401);
+ assert.equal((await request('/library','POST',{...v1Fields,home:[1000,-90,90,0,0,0]})).status,400);
+ const created=await request('/library','POST',v1Fields);
+ assert.equal(created.status,201);
+ const v1=created.body.resource, path=`/library/${v1.id}`;
+ assert.equal(v1.meshDirectory,ROBOT_RESOURCES[0].meshDirectory);
+ assert.equal(v1.components.length,7);
+ assert.deepEqual((await request('/library','GET',undefined,'owner-b')).body.resources,[]);
+ assert.equal((await request(path+'/1','GET',undefined,'owner-b')).status,404);
+ assert.equal((await request(path,'PATCH',{archived:true},'owner-b')).status,404);
+
+ const a=createLibraryRobot(v1,[]), b=createLibraryRobot(v1,[a]), c=createLibraryRobot(v1,[]);
+ a.pose[0]=420;
+ a.currentJoints[0]=44;
+ a.targets.push({id:'weld-approach',name:'Approach',motion:'PTP',speed:30,joints:[...a.currentJoints]});
+ const make=(name,robots)=>({...createBlankStudy(name),version:4,libraryRobots:robots});
+ const one=await request('/studies','POST',{document:make('Weld cell 1',[a,b])});
+ const two=await request('/studies','POST',{document:make('Weld cell 2',[c])});
+ assert.equal(one.status,201);
+ assert.equal(two.status,201);
+ assert.equal((await request('/studies','POST',{document:make('Foreign',[a])},'owner-b')).status,400);
+ const writeVersion={...v1Fields,home:[20,-90,90,0,0,0],baseVersion:1};
+ const [left,right]=await Promise.all([
+  request(path+'/versions','POST',writeVersion),
+  request(path+'/versions','POST',writeVersion),
+ ]);
+ assert.deepEqual([left.status,right.status].sort(),[201,409]);
+ const v2=(await request(path+'/2')).body.resource;
+ assert.equal(v2.model.home[0],20);
+ assert.equal(v2.meshDirectory,v1.meshDirectory);
+ assert.equal((await request(path+'/1')).body.resource.model.home[0],10);
+ assert.equal(createLibraryRobot(v2,[]).currentJoints[0],20);
+ assert.deepEqual((await request('/library')).body.resources.map(row=>row.version),[2,1]);
+ const onePath=`/studies/${one.body.study.id}`, twoPath=`/studies/${two.body.study.id}`;
+ assert.deepEqual((await request(onePath)).body.document.libraryRobots,[a,b]);
+ assert.deepEqual((await request(twoPath)).body.document.libraryRobots,[c]);
+ assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM geometry_assets').get().n,0);
+
+ const updated={...a,resourceVersion:2};
+ const document=make('Weld cell 1',[updated,b]);
+ assert.equal((await request(onePath+'/draft','PUT',{document,baseRevision:1,sessionId:'editor',editSequence:1})).status,200);
+ assert.equal((await request(path,'PATCH',{archived:true})).status,200);
+ assert.equal((await request(path+'/versions','POST',{...writeVersion,baseVersion:2})).status,409);
+ const reopened=await request(onePath);
+ assert.deepEqual(reopened.body.document.libraryRobots,[a,b]);
+ assert.deepEqual(reopened.body.draft.document.libraryRobots,[updated,b]);
+ assert.equal((await request(onePath,'PUT',{document,baseRevision:1})).status,200);
+ assert.deepEqual((await request(onePath)).body.document.libraryRobots,[updated,b]);
+ assert.deepEqual((await request(twoPath)).body.document.libraryRobots,[c]);
+ assert.ok((await request('/library')).body.resources.every(row=>row.archived));
+ assert.equal((await request(path,'PATCH',{archived:false})).status,200);
+ assert.ok((await request('/library')).body.resources.every(row=>!row.archived));
 });
 
 test('database Studies and geometry are scoped to authenticated visitors',async()=>{

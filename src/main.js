@@ -6,8 +6,9 @@ import { Studies } from './studies.js';
 import { importGeometry, parseGLB, fromBase64 } from './geometry.js';
 import { extractJointMetadata } from './jt-kinematics.js';
 import { KinematicsEditor } from './kinematics-editor.js';
-import { createBlankStudy, upgradeProject } from './project.js';
-import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from './library.js';
+import { createBlankStudy, upgradeProject, validateProject } from './project.js';
+import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './library.js';
+import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
@@ -21,10 +22,11 @@ let motion = project;
 let studies;
 const placementFields = ['x','y','z','a','b','c'];
 const robotName = () => motion === project ? definition(project).name : motion.name;
-const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion);
+const resourceFor = instance => studies.store.resolveResource(instance.resourceId, instance.resourceVersion);
+const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion, resourceFor(motion));
 function motionProject(world = true) {
   if (motion === project) return project;
-  const robot = world ? activeModel() : robotResource(motion.resourceId, motion.resourceVersion).model;
+  const robot = world ? activeModel() : resourceFor(motion).model;
   return { ...motion, version: 2, model: robot.id, robot, name: project.name, geometry: [] };
 }
 let JOINTS=activeModel().joints, HOME=activeModel().home;
@@ -439,6 +441,7 @@ function selectRobot(robot) {
   $('selection-properties').textContent = libraryRobot ? `${robot.name} · Resource v${robot.resourceVersion}` : robotName();
   viewport?.selectLibraryRobot(libraryRobot ? robot.id : null);
   if (libraryRobot) {
+    $('update-library-robot').hidden = !isPrivateResourceId(robot.resourceId);
     $('library-robot-name').value = robot.name;
     placementFields.forEach((key, index) => { $(`library-robot-${key}`).value = robot.pose[index]; });
   }
@@ -489,7 +492,7 @@ function renderObjects() {
  $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
 }
 async function replaceStudy(candidate) {
- candidate=upgradeProject(candidate);
+ candidate=upgradeProject(candidate,studies.store.resolveResource);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
   viewportAttempted=true;
@@ -506,7 +509,7 @@ async function replaceStudy(candidate) {
  for(let i=0;i<project.geometry.length;i++)await viewport?.addAsset(project.geometry[i],scenes[i]);
  const robots = project.libraryRobots ?? [];
  if (viewport && robots.length) {
-   const loaded = await Promise.allSettled(robots.map(robot => viewport.addLibraryRobot(robot)));
+   const loaded = await Promise.allSettled(robots.map(robot => viewport.addLibraryRobot(robot,resourceFor(robot))));
    if (loaded.some(result => result.status === 'rejected')) toast('Some library robot meshes could not be loaded. Reopen the Study to retry.', true);
  }
  $('project-name').value=project.name;$('tool-length').value=motion.toolLength;$('asset-properties').hidden=true;$('library-robot-properties').hidden=true;
@@ -532,37 +535,27 @@ async function applyMechanism(model) {
 }
 const editor=new KinematicsEditor({getProject:()=>project,getViewport:()=>viewport,onApply:applyMechanism,download});
 $('open-kinematics').onclick=()=>{stop();editor.open(selectedObject?.id);};
-const libraryDialog = $('global-libraries-dialog');
-const resourceList = $('library-resource-list');
-for (const resource of ROBOT_RESOURCES) {
-  const option = new Option(`${resource.model.name} · v${resource.version}`, `${resource.id}@${resource.version}`);
-  resourceList.add(option);
-}
-$('open-global-libraries').onclick=()=>{stop();libraryDialog.showModal();};
-$('insert-library-robot').onclick=async()=>{
-  const button = $('insert-library-robot');
-  const [id, version] = resourceList.value.split('@');
+async function insertLibraryRobot(resource) {
   const robots = project.libraryRobots ?? [];
-  try {
-    button.disabled = true;
-    const robot = createLibraryRobot(robotResource(id, Number(version)), robots, Boolean(project.mechanismId));
-    await viewport?.addLibraryRobot(robot);
-    project.version = 4;
-    project.libraryRobots = [...robots, robot];
-    libraryDialog.close();
-    selectRobot(robot);
-    persist();
-    viewport?.fit();
-  } catch (error) {
-    $('library-error').textContent = error.message;
-    $('library-error').hidden = false;
-  } finally {
-    button.disabled = false;
-  }
-};
-libraryDialog.addEventListener('close', () => { $('library-error').hidden = true; });
-libraryDialog.addEventListener('cancel', event => { if ($('insert-library-robot').disabled) event.preventDefault(); });
-$('close-library').onclick=()=>{if(!$('insert-library-robot').disabled)libraryDialog.close();};
+  const robot = createLibraryRobot(resource, robots, Boolean(project.mechanismId));
+  await viewport?.addLibraryRobot(robot, resource);
+  project.version = 4;
+  project.libraryRobots = [...robots, robot];
+  selectRobot(robot);
+  persist();
+  viewport?.fit();
+}
+
+async function updateLibraryRobot(instance, resource) {
+  const robot = { ...instance, resourceVersion: resource.version };
+  const libraryRobots = project.libraryRobots.map(entry => entry === instance ? robot : entry);
+  validateProject({ ...project, libraryRobots }, studies.store.resolveResource);
+  await viewport?.addLibraryRobot(robot, resource);
+  project.libraryRobots = libraryRobots;
+  selectRobot(robot);
+  persist();
+  toast(`${robot.name} now uses resource v${robot.resourceVersion}.`);
+}
 $('import-geometry').onclick=()=>{stop();$('geometry-file').click();};
 $('geometry-file').onchange=async event=>{
  const files=[...event.target.files];if(!files.length)return;
@@ -677,4 +670,7 @@ studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toas
  if(welcome)$('robot-center').hidden=true;
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
+const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryRobot,update:updateLibraryRobot});
+$('open-global-libraries').onclick=()=>{stop();libraryDialog.open();};
+$('update-library-robot').onclick=()=>{stop();libraryDialog.open(motion);};
 await studies.init();

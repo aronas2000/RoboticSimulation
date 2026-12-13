@@ -14,6 +14,7 @@ For Codex onboarding, see [repository instructions](AGENTS.md) and the [project 
 - **Kinematics Editor:** review detected JT modeling metadata or define a mechanism with 1–12 revolute/prismatic joints. Edit origins, axes, parents, limits, reference values, velocities, IK locks, tool frame and moving component bindings.
 - **Motion authoring:** joint and Cartesian jogging, teach/update/reorder/delete locations, PTP and sampled LIN playback, timeline scrubbing and draft six-axis KUKA-style KRL export.
 - **Studies:** a private database catalog, explicit saves with revision history, and autosaved recovery drafts. Imported display geometry is stored separately. The Welcome screen offers recovery of the previous browser-local Study.
+- **Global Libraries:** open **Home → Global Libraries** to insert the built-in KR 60 HA or publish a private reusable variant with its own folder, description, and home pose. Instances pin the selected version. Publish changes as a new version, then use **Update resource version** in an instance's Properties to update it. Archived resources remain available to saved Studies.
 
 ## Importing a JT robot or device
 
@@ -48,10 +49,11 @@ npm ci
 npm test
 npm run build
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_studies.sql
+npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_global_libraries.sql
 npm run dev
 ```
 
-The production build includes client assets and a worker with D1 and R2 bindings. The local database command initializes the developer database. The hosted workspace requires sign-in and a browser with WebGL.
+The production build includes client assets and a worker with D1 and R2 bindings. Use both migration commands for a fresh local database. If the Studies schema is already installed, run only the Global Libraries migration. The hosted workspace requires sign-in and a browser with WebGL.
 
 The committed WASM decoder is used directly in ordinary builds. To rebuild it, install a recent Rust toolchain with the `wasm32-unknown-unknown` target, then run `node tools/build-jt-decoder.mjs`. The decoder's source and binary checksums are verified by `npm test`.
 
