@@ -1,4 +1,5 @@
 import { createBlankStudy, upgradeProject, validateProject } from '../src/project.js';
+import { JT_RESOURCE_ID, MAX_LIBRARY_ROBOTS, validateJTResource } from '../src/library.js';
 
 const MAX_DOCUMENT=1500*1024,MAX_ASSET=100*1024*1024;
 const HASH=/^[a-f0-9]{64}$/,ID=/^[a-zA-Z0-9_-]{1,100}$/;
@@ -22,8 +23,22 @@ async function readJSON(request){
 }
 
 async function documentForDatabase(input,db,owner){
+ const resources=[];
+ const instances=input?.libraryRobots;
+ if(Array.isArray(instances)&&instances.length<=MAX_LIBRARY_ROBOTS){
+  const versions=new Map();
+  for(const robot of instances){
+   if(JT_RESOURCE_ID.test(robot?.resourceId??'')&&Number.isSafeInteger(robot.resourceVersion)){
+    versions.set(`${robot.resourceId}@${robot.resourceVersion}`,robot);
+   }
+  }
+  for(const {resourceId,resourceVersion} of versions.values()){
+   const row=await resourceRow(db,owner,resourceId,resourceVersion);
+   if(row)resources.push(JSON.parse(row.definition_json));
+  }
+ }
  let document;
- try{document=validateProject(upgradeProject(input));}catch(error){fail(400,error.message);}
+ try{document=validateProject(upgradeProject(input,resources),resources);}catch(error){fail(400,error.message);}
  let totalBytes=0;
  for(const asset of document.geometry){
   if(asset.base64||!HASH.test(asset.assetRef??''))fail(400,'Upload Study geometry before saving.');
@@ -34,6 +49,38 @@ async function documentForDatabase(input,db,owner){
  }
  const text=JSON.stringify(document);if(new TextEncoder().encode(text).byteLength>MAX_DOCUMENT)fail(413,'Study properties exceed the database document limit.');
  return {document,text};
+}
+
+function resourceRow(db,owner,id,version){
+ return db.prepare('SELECT definition_json FROM library_resources WHERE owner_id=? AND id=? AND version=?').bind(owner,id,version).first();
+}
+
+async function library(request,db,owner,path){
+ if(path==='/api/resources'&&request.method==='GET'){
+  const {results}=await db.prepare('SELECT id,version,name FROM library_resources WHERE owner_id=? ORDER BY created_at DESC,id,version DESC').bind(owner).all();
+  return json({resources:results});
+ }
+ if(path==='/api/resources'&&request.method==='POST'){
+  const body=await readJSON(request);
+  let resource;
+  try{resource=validateJTResource({...body,version:1});}catch(error){fail(400,error.message);}
+  const {id,version,model,asset}=resource,text=JSON.stringify(resource);
+  if(new TextEncoder().encode(text).byteLength>MAX_DOCUMENT)fail(413,'JT resource properties exceed the database document limit.');
+  const stored=await db.prepare('SELECT 1 FROM geometry_assets WHERE owner_id=? AND content_hash=?').bind(owner,asset.assetRef).first();
+  if(!stored)fail(400,'Upload JT resource geometry before publishing.');
+  const result=await db.prepare('INSERT OR IGNORE INTO library_resources(owner_id,id,version,name,asset_ref,definition_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(owner,id,version,model.name,asset.assetRef,text,timestamp()).run();
+  if(result.meta.changes)return json({resource},201);
+  const existing=await resourceRow(db,owner,id,version);
+  if(existing?.definition_json===text)return json({resource:JSON.parse(existing.definition_json)});
+  fail(409,'This resource version has already been published.');
+ }
+ const match=path.match(/^\/api\/resources\/([^/]+)\/(\d+)$/);
+ if(match&&request.method==='GET'&&JT_RESOURCE_ID.test(match[1])&&Number.isSafeInteger(Number(match[2]))){
+  const row=await resourceRow(db,owner,match[1],Number(match[2]));
+  if(row)return json({resource:JSON.parse(row.definition_json)});
+ }
+ fail(404,'Resource version not found.');
 }
 
 async function ownedStudy(db,id,owner){
@@ -60,6 +107,7 @@ async function api(request,env){
  if(!['GET','HEAD'].includes(request.method)){
   const origin=request.headers.get('origin');if(origin&&origin!==url.origin)fail(403,'This request must come from the application.');
  }
+ if(path==='/api/resources'||path.startsWith('/api/resources/'))return library(request,db,owner,path);
  const assetMatch=path.match(/^\/api\/assets\/([a-f0-9]{64})$/);
  if(assetMatch){
   const hash=assetMatch[1],key=`${encodeURIComponent(owner)}/${hash}`;

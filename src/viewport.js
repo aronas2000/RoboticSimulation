@@ -78,6 +78,7 @@ export class Viewport {
     this.scene.add(this.robot);
     this.library = new THREE.Group();
     this.libraryRobots = new Map();
+    this.libraryGeometry = new Map();
     this.robotGraphicsVisible = true;
     this.onRobotSelect = () => {};
     this.scene.add(this.library);
@@ -234,25 +235,56 @@ export class Viewport {
     });
   }
 
-  async addLibraryRobot(instance) {
-    const resource = robotResource(instance.resourceId, instance.resourceVersion);
-    const meshes = await loadRobotMeshes(resource.meshDirectory);
+  async addLibraryRobot(instance, resource = robotResource(instance.resourceId, instance.resourceVersion), loadAsset) {
     const root = new THREE.Group();
     root.userData.libraryRobotId = instance.id;
+    let entry;
+    if (resource.asset) {
+      const { assetRef, units } = resource.asset;
+      if (!this.libraryGeometry.has(assetRef)) {
+        const source = { users: 0, scene: loadAsset(resource.asset).then(data => parseGLB(fromBase64(data))).catch(error => {
+          this.libraryGeometry.delete(assetRef);
+          throw error;
+        }) };
+        this.libraryGeometry.set(assetRef, source);
+      }
+      const source = this.libraryGeometry.get(assetRef);
+      const scene = (await source.scene).clone();
+      source.users++;
+      root.matrixAutoUpdate = false;
+      const scale = { m: 1, mm: .001, in: .0254 }[units];
+      scene.scale.multiplyScalar(scale);
+      root.add(scene);
+      entry = { root, resource, nodes: listNodes(scene), source };
+    } else {
+      const meshes = await loadRobotMeshes(resource.meshDirectory);
+      entry = { root, resource, links: this.addRobotLinks(root, meshes) };
+    }
     this.library.add(root);
-    const links = this.addRobotLinks(root, meshes);
-    this.libraryRobots.set(instance.id, { root, links });
-    this.updateLibraryRobot(instance);
+    this.libraryRobots.set(instance.id, entry);
+    try {
+      this.updateLibraryRobot(instance);
+    } catch (error) {
+      this.removeLibraryRobot(instance.id);
+      throw error;
+    }
   }
 
   updateLibraryRobot(instance, showTCP = false) {
     const entry = this.libraryRobots.get(instance.id);
     if (!entry) return;
-    const model = libraryRobotModel(instance);
+    const model = libraryRobotModel(instance, entry.resource);
     const fk = forward(instance.currentJoints, instance.toolLength, model);
     entry.root.visible = instance.visible;
-    this.poseRobotLinks(entry.links, fk, model);
-    if (showTCP) this.updateTCP(fk, instance.visible);
+    if (entry.nodes) {
+      const placement = new THREE.Matrix4().fromArray(model.baseMatrix);
+      entry.root.matrix.copy(placement);
+      entry.root.updateMatrixWorld(true);
+      this.poseBoundComponents(entry.nodes, model, fk, placement);
+    } else {
+      this.poseRobotLinks(entry.links, fk, model);
+    }
+    if (showTCP) this.updateTCP(fk, instance.visible && Boolean(model.joints.length));
     this.selection?.update();
   }
 
@@ -262,6 +294,14 @@ export class Viewport {
     if (this.selection?.object === entry.root) this.highlight(null);
     this.library.remove(entry.root);
     this.libraryRobots.delete(id);
+    if (entry.source && --entry.source.users === 0) {
+      this.libraryGeometry.delete(entry.resource.asset.assetRef);
+      entry.root.traverse(object => {
+        object.geometry?.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach(material => material?.dispose());
+      });
+    }
   }
 
   showRobotGraphics(visible) {
@@ -380,20 +420,24 @@ export class Viewport {
   }
 
   applyBindings(fk) {
-    const entry=this.assets.get(this.model.assetId);if(!entry||!this.model.bindings?.length)return;
-    const rest=forward(this.model.home,0,this.model);
-    const placement=this.placement(entry.asset);
-    const bindings=[...this.model.bindings].sort((a,b)=>a.path.split('/').length-b.path.split('/').length);
+    const entry=this.assets.get(this.model.assetId);if(!entry)return;
     entry.wrapper.updateMatrixWorld(true);
+    this.poseBoundComponents(entry.nodes,this.model,fk,this.placement(entry.asset));
+    this.selection?.update();
+  }
+
+  poseBoundComponents(nodes,model,fk,placement) {
+    if(!model.bindings?.length)return;
+    const rest=forward(model.home,0,model);
+    const bindings=[...model.bindings].sort((a,b)=>a.path.split('/').length-b.path.split('/').length);
     for(const binding of bindings) {
-      const node=entry.nodes.find(n=>n.path===binding.path)?.object;if(!node)continue;
-      const delta=placement.clone().invert().multiply(fk.frames[binding.joint].matrix).multiply(rest.frames[binding.joint].matrix.clone().invert()).multiply(placement);
-      const wanted=placement.clone().multiply(delta).multiply(new THREE.Matrix4().fromArray(binding.reference));
+      const node=nodes.find(n=>n.path===binding.path)?.object;if(!node)continue;
+      const wanted=fk.frames[binding.joint].matrix.clone().multiply(rest.frames[binding.joint].matrix.clone().invert())
+        .multiply(placement).multiply(new THREE.Matrix4().fromArray(binding.reference));
       node.matrixAutoUpdate=false;
       node.matrix.copy(node.parent.matrixWorld.clone().invert().multiply(wanted));
       node.updateMatrixWorld(true);
     }
-    this.selection?.update();
   }
 
   selectObject(id,path) {

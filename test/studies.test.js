@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import worker from '../server/index.js';
 import { createBlankStudy, createKukaStudy, createDemo, upgradeProject, validateProject, duplicateStudy } from '../src/project.js';
 import { StudySession } from '../src/study-session.js';
@@ -11,7 +11,11 @@ import { forward } from '../src/robot.js';
 // Exercise the production SQL with SQLite, rather than replacing the persistence
 // logic with a mock document store. D1 uses SQLite and atomic ordered batches.
 class D1 {
- constructor(){this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');this.sqlite.exec(readFileSync(new URL('../drizzle/0000_studies.sql',import.meta.url),'utf8'));}
+ constructor(){
+  this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');
+  const migrations=new URL('../drizzle/',import.meta.url);
+  for(const file of readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort())this.sqlite.exec(readFileSync(new URL(file,migrations),'utf8'));
+ }
  prepare(sql){const statement=this.sqlite.prepare(sql);let values=[];const query={
   bind(...args){values=args;return query;},
   async first(){return statement.get(...values)??null;},
@@ -35,6 +39,50 @@ function fixture(){
  };
  return {env,request};
 }
+
+test('published JT versions are immutable and owner-scoped, and Studies pin reusable geometry and joint definitions',async()=>{
+ const {env,request}=fixture();
+ const bytes=new Uint8Array([1,2,3,4]);
+ const assetRef=await hash(bytes);
+ const uploaded=await worker.fetch(new Request(`https://simulation.test/api/assets/${assetRef}`, {
+  method:'PUT',headers:{'Content-Length':String(bytes.length),'oai-authenticated-user-id':'owner-a'},body:bytes,
+ }),env);
+ assert.equal(uploaded.status,201);
+ const id=`jt-${crypto.randomUUID()}`;
+ const asset={name:'Device.jt',format:'jt',assetRef,units:'mm',upAxis:'Z',metadata:{names:['Moving arm']}};
+ const joint={name:'Pivot',type:'revolute',axis:[0,0,1],offset:[0,0,0],min:-90,max:90,velocity:40};
+ const binding={joint:0,path:'0/0/1',reference:[.001,0,0,0,0,.001,0,0,0,0,.001,0,0,0,0,1]};
+ const model={name:'Device',joints:[joint],home:[0],bindings:[binding]};
+ assert.equal((await request('/resources','POST',{id,asset,model,toolLength:0},'owner-b')).status,400);
+ assert.equal((await request('/resources','POST',{id,asset,model:{...model,bindings:[]},toolLength:0})).status,400);
+ const payload={id,asset,model,toolLength:0};
+ const published=await request('/resources','POST',payload);
+ assert.equal(published.status,201);
+ const {resource}=published.body;
+ assert.equal((await request('/resources','POST',payload)).status,200);
+ assert.equal((await request('/resources','POST',{...payload,model:{...model,name:'Changed'}})).status,409);
+ assert.deepEqual((await request('/resources')).body.resources,[{id,version:1,name:'Device'}]);
+ assert.deepEqual((await request('/resources','GET',undefined,'owner-b')).body.resources,[]);
+ assert.equal((await request(`/resources/${id}/1`,'GET',undefined,'owner-b')).status,404);
+ assert.deepEqual((await request(`/resources/${id}/1`)).body.resource,resource);
+ assert.deepEqual(resource.model.bindings,[binding]);
+ assert.deepEqual(resource.asset.metadata,asset.metadata);
+ const first=createLibraryRobot(resource,[]);
+ const second=createLibraryRobot(resource,[first]);
+ first.currentJoints[0]=35;
+ const document={...createBlankStudy('Reusable JT cell'),version:4,libraryRobots:[first,second]};
+ assert.equal((await request('/studies','POST',{document},'owner-b')).status,400);
+ const saved=await request('/studies','POST',{document});
+ assert.equal(saved.status,201);
+ assert.deepEqual(saved.body.document.geometry,[]);
+ assert.deepEqual((await request(`/studies/${saved.body.study.id}`)).body.document.libraryRobots,[first,second]);
+ assert.equal((await request('/studies','POST',{document:{...document,libraryRobots:[{...first,resourceVersion:2}]}})).status,400);
+ const staticResource=await request('/resources','POST',{id:`jt-${crypto.randomUUID()}`,asset,model:{name:'Static fixture',joints:[]}});
+ assert.equal(staticResource.status,201);
+ const stationary=createLibraryRobot(staticResource.body.resource,[]);
+ assert.deepEqual(stationary.currentJoints,[]);
+ assert.deepEqual(forward(stationary.currentJoints,stationary.toolLength,libraryRobotModel(stationary,staticResource.body.resource)).frames,[]);
+});
 
 test('new Studies are genuinely empty and legacy robot Studies migrate without loss',()=>{
  const blank=createBlankStudy('Cell A');assert.equal(blank.robot,null);assert.equal(blank.model,'empty');assert.deepEqual(blank.geometry,[]);assert.deepEqual(blank.targets,[]);

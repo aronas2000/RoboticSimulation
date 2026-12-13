@@ -32,12 +32,22 @@ export class KinematicsEditor {
  }
  open(assetId) {
   const project=this.getProject();this.sources=[{name:'Current mechanism',model:definition(project)},{name:'KUKA KR 60 HA — published model',model:KR60HA},{name:'New mechanism — define joints',model:{id:'custom',name:'Custom mechanism',space:true,home:[0],joints:[{name:'J1',type:'revolute',parent:-1,offset:[0,0,0],axis:[0,0,1],min:-180,max:180,velocity:90}],flangeOffset:[0,0,0],flangeABC:[0,0,0],flangeParent:0}}];
-  for(const asset of project.geometry??[]){try{for(const model of extractJointMetadata(asset.metadata,asset.name))this.sources.push({name:`JT metadata — ${asset.name}`,model,assetId:asset.id});}catch{}}
+  this.sourceNotes=new Map();
+  for(const asset of project.geometry){
+   if(asset.format!=='jt')continue;
+   try{
+    const models=extractJointMetadata(asset.metadata,asset.name);
+    for(const [i,model] of models.entries())this.sources.push({name:`JT metadata — ${asset.name}${models.length>1?` · Device ${i+1}`:''}`,model,assetId:asset.id});
+    if(!models.length)this.sourceNotes.set(asset.id,'This JT contains no supported joint definitions. Define the joints manually or publish static geometry.');
+   }catch(error){this.sourceNotes.set(asset.id,error.message);}
+  }
   if(project.model==='empty')this.sources=this.sources.filter(source=>source.model.joints.length);
   $('kin-source').innerHTML=this.sources.map((s,i)=>`<option value="${i}">${escape(s.name)}</option>`).join('');
   $('kin-asset').innerHTML='<option value="">Use model graphics / mechanism only</option>'+project.geometry.map(a=>`<option value="${escape(a.id)}">${escape(a.name)}</option>`).join('');
-  const selected=this.sources.findIndex(s=>s.assetId===assetId);
-  $('kin-source').value=selected>=0?selected:0;
+  const selected=assetId
+   ? (project.robot?.assetId===assetId?0:this.sources.findIndex(s=>s.assetId===assetId))
+   : 0;
+  $('kin-source').value=selected>=0?selected:this.sources.findIndex(source=>source.model.id==='custom');
   this.model=structuredClone(this.sources[Number($('kin-source').value)].model);
   $('kin-asset').value=assetId??this.model.assetId??'';
   this.render();$('kinematics-dialog').showModal();
@@ -59,7 +69,7 @@ export class KinematicsEditor {
  }
  render() {
   $('kin-name').value=this.model.name;$('kin-error').hidden=true;
-  $('kin-source-note').textContent=this.model.source??'User-defined mechanism';
+  $('kin-source-note').textContent=this.sourceNotes.get($('kin-asset').value)??this.model.source??'User-defined mechanism';
   $('kin-axis-note').textContent=this.model.space?'Origins: fixed device reference frame (mm)':'Origins: parent joint frame (mm)';
   const entry=this.getViewport()?.assets.get($('kin-asset').value);
   const nodes=entry?.nodes.filter(n=>n.object.name||n.object.isMesh)??[];

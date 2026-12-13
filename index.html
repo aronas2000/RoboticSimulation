@@ -108,9 +108,20 @@
 
 <dialog id="global-libraries-dialog" class="study-dialog" aria-labelledby="library-title">
  <div class="dialog-heading"><h2 id="library-title">Global Libraries</h2></div>
- <label class="study-field">Robot resource<select id="library-resource-list"></select></label>
+ <label class="study-field">Resource<select id="library-resource-list"></select></label>
  <p id="library-error" class="form-error" role="alert" hidden></p>
- <div class="dialog-actions"><button id="close-library">Cancel</button><button id="insert-library-robot" class="primary">Insert robot</button></div>
+ <div class="dialog-actions"><button id="close-library">Close</button><button id="open-publish-resource">Publish JT resource</button><button id="insert-library-robot" class="primary">Insert resource</button></div>
+</dialog>
+<dialog id="publish-resource-dialog" class="study-dialog" aria-labelledby="publish-resource-title">
+ <form id="publish-resource-form">
+  <div class="dialog-heading"><h2 id="publish-resource-title">Publish JT resource</h2></div>
+  <label class="study-field">Source JT<select id="publish-resource-source" required></select></label>
+  <label class="study-field">Resource type<select id="publish-resource-type"><option value="mechanism">Articulated mechanism</option><option value="static">Static geometry</option></select></label>
+  <label class="study-field">Resource name<input id="publish-resource-name" required maxlength="64" autocomplete="off"></label>
+  <p id="publish-resource-details"></p>
+  <p id="publish-resource-error" class="form-error" role="alert" hidden></p>
+  <div class="dialog-actions"><button type="button" id="cancel-publish-resource">Cancel</button><button type="submit" id="publish-resource" class="primary">Publish</button></div>
+ </form>
 </dialog>
 <dialog id="manage-study-dialog" class="study-dialog" aria-labelledby="manage-study-title">
  <form id="manage-study-form">

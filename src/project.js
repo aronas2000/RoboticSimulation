@@ -48,13 +48,14 @@ function validateMotion(input, model) {
   return { toolLength: input.toolLength, startJoints: validateJoints(input.startJoints, model), currentJoints: validateJoints(input.currentJoints, model), targets };
 }
 
-function validateLibraryRobots(robots, mechanismId) {
+function validateLibraryRobots(robots, mechanismId, resources) {
   if (!Array.isArray(robots) || robots.length > MAX_LIBRARY_ROBOTS) throw new Error(`A Study supports up to ${MAX_LIBRARY_ROBOTS} library robots.`);
   const ids = new Set([mechanismId]);
   return robots.map(robot => {
     if (!robot || typeof robot.id !== 'string' || !robot.id || robot.id.length > 80 || ids.has(robot.id)) throw new Error('Robot instance IDs must be unique and nonempty.');
     ids.add(robot.id);
-    const resource = robotResource(robot.resourceId, robot.resourceVersion);
+    const resource = robotResource(robot.resourceId, robot.resourceVersion, resources);
+    if (!resource.model.joints.length && (robot.targets?.length || robot.toolLength !== 0)) throw new Error('A static resource cannot contain robot motion.');
     if (typeof robot.name !== 'string' || !robot.name.trim() || robot.name.length > 64) throw new Error('Robot names must contain 1–64 characters.');
     if (!Array.isArray(robot.pose) || robot.pose.length !== 6 || robot.pose.some(n => !Number.isFinite(n) || Math.abs(n) > 1e8)) throw new Error('Invalid robot placement.');
     return {
@@ -69,7 +70,7 @@ function validateLibraryRobots(robots, mechanismId) {
   });
 }
 
-export function validateProject(input) {
+export function validateProject(input, resources) {
   if (!input || ![1,2,3,4].includes(input.version)) throw new Error('Unsupported study version.');
   if (input.version < 4 && input.libraryRobots !== undefined) throw new Error('Library robot instances require Study version 4.');
   if(input.version===1 && input.model!==MODEL_ID)throw new Error('Unsupported v1 robot.');
@@ -100,13 +101,13 @@ export function validateProject(input) {
     if(typeof input.worldFrameId!=='string'||!input.worldFrameId||input.worldFrameId.length>80)throw new Error('The Study needs a world frame identity.');
     if(!empty&&(typeof input.mechanismId!=='string'||!input.mechanismId||input.mechanismId.length>80))throw new Error('The mechanism needs an instance identity.');
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
-    if (input.version===4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId);
+    if (input.version===4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resources);
   }
   return result;
 }
 
-export function serializeProject(project) {
-  return JSON.stringify(validateProject(project), null, 2);
+export function serializeProject(project, resources) {
+  return JSON.stringify(validateProject(project, resources), null, 2);
 }
 
 export function createKukaStudy() {
@@ -117,8 +118,8 @@ export function createKukaStudy() {
  {id:'kuka-3',name:'Inspect right',motion:'PTP',speed:25,joints:[25,-65,80,0,45,0]},
  {id:'kuka-4',name:'Return',motion:'PTP',speed:25,joints:[...q]}]};
 }
-export function upgradeProject(input) {
- const project=validateProject(input);
+export function upgradeProject(input, resources) {
+ const project=validateProject(input, resources);
  return {...project,version:Math.max(3,project.version),robot:project.model==='empty'?null:definition(project),geometry:project.geometry??[],units:'mm',worldFrameId:project.worldFrameId??crypto.randomUUID(),mechanismId:project.model==='empty'?null:project.mechanismId??crypto.randomUUID()};
 }
 
@@ -126,8 +127,8 @@ export function createBlankStudy(name='Untitled Study') {
  return validateProject({version:3,model:'empty',robot:null,name:name.trim(),units:'mm',worldFrameId:crypto.randomUUID(),mechanismId:null,toolLength:0,startJoints:[],currentJoints:[],targets:[],geometry:[]});
 }
 
-export function duplicateStudy(input,name) {
- const project=upgradeProject(structuredClone(input));
+export function duplicateStudy(input,name,resources) {
+ const project=upgradeProject(structuredClone(input),resources);
  project.name=name.trim();project.worldFrameId=crypto.randomUUID();
  if(project.mechanismId)project.mechanismId=crypto.randomUUID();
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
@@ -138,5 +139,5 @@ export function duplicateStudy(input,name) {
   robot.id = crypto.randomUUID();
   robot.targets.forEach(target => { target.id = crypto.randomUUID(); });
  }
- return validateProject(project);
+ return validateProject(project,resources);
 }

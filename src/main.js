@@ -21,11 +21,16 @@ let motion = project;
 let studies;
 const placementFields = ['x','y','z','a','b','c'];
 const robotName = () => motion === project ? definition(project).name : motion.name;
-const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion);
+const instanceResource = instance => robotResource(instance.resourceId, instance.resourceVersion, studies.store.resources);
+const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion, instanceResource(motion));
 function motionProject(world = true) {
-  if (motion === project) return project;
-  const robot = world ? activeModel() : robotResource(motion.resourceId, motion.resourceVersion).model;
-  return { ...motion, version: 2, model: robot.id, robot, name: project.name, geometry: [] };
+  if (motion === project) {
+    const { libraryRobots, ...document } = project;
+    return { ...document, version: 3 };
+  }
+  const robot = world ? activeModel() : instanceResource(motion).model;
+  return { ...motion, version: 3, model: robot.id, robot: robot.joints.length ? robot : null, name: project.name,
+    units: 'mm', worldFrameId: project.worldFrameId, mechanismId: motion.id, geometry: [] };
 }
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
@@ -63,7 +68,9 @@ function solverStatus(message = 'Joint limits OK', error = false) {
 function renderLive() {
   if(!JOINTS.length){
     for(const key of ['x','y','z','a','b','c'])$(`live-${key}`).textContent='—';
-    viewport?.update([],0);return;
+    if (motion === project) viewport?.update([],0);
+    else viewport?.updateLibraryRobot(motion,true);
+    return;
   }
   motion.currentJoints.forEach((q, i) => {
     const input = $(`joint-${i}`);
@@ -146,7 +153,7 @@ function compile() {
     $('program-status').replaceChildren();
     const dot = document.createElement('span');
     dot.className = 'status-dot';
-    $('program-status').append(dot, document.createTextNode(!JOINTS.length?'Empty Study · Import geometry or add a robot':program.segments.length ? 'Motion program ready' : 'Teach a target to begin'));
+    $('program-status').append(dot, document.createTextNode(!JOINTS.length ? (motion === project ? 'Import geometry or insert a resource' : 'Static resource') : program.segments.length ? 'Motion program ready' : 'Teach a target to begin'));
     $('program-status').classList.remove('error');
   } catch (error) {
     program = null;
@@ -436,6 +443,7 @@ function selectRobot(robot) {
   selectedObject = null;
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = !libraryRobot;
+ $('remove-library-robot').textContent = libraryRobot && !JOINTS.length ? 'Remove resource' : 'Remove robot';
   $('selection-properties').textContent = libraryRobot ? `${robot.name} · Resource v${robot.resourceVersion}` : robotName();
   viewport?.selectLibraryRobot(libraryRobot ? robot.id : null);
   if (libraryRobot) {
@@ -449,7 +457,7 @@ function selectObject(id,path='') {
  selectedObject={id,path};viewport?.selectObject(id,path);renderObjects();
  const asset=project.geometry.find(a=>a.id===id);if(!asset)return;
  const entry=viewport?.assets.get(id);const node=entry?.nodes.find(n=>n.path===path);
- $('selection-properties').textContent=`${node?.name??asset.name} · ${Math.round(asset.triangles??0).toLocaleString()} triangles${asset.metadata?` · JT ${asset.metadata.version}`:''}`;
+ $('selection-properties').textContent=`${node?.name??asset.name} · ${Math.round(asset.triangles??0).toLocaleString()} triangles${asset.metadata?` · JT ${asset.metadata.version} tessellation`:''}`;
  $('library-robot-properties').hidden = true;
  $('asset-properties').hidden=false;$('asset-name').value=asset.name;$('asset-units').value=asset.units;$('asset-up').value=asset.upAxis;
  ['x','y','z','a','b','c'].forEach((key,i)=>{$(`asset-${key}`).value=i<3?asset.position[i]:asset.rotation[i-3];});
@@ -484,12 +492,12 @@ function renderObjects() {
   }
   html+='</div>';
  }
- if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
+ if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a resource from Global Libraries.</p>';
  $('object-tree').innerHTML=html;
  $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
 }
 async function replaceStudy(candidate) {
- candidate=upgradeProject(candidate);
+ candidate=upgradeProject(candidate,studies.store.resources);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
   viewportAttempted=true;
@@ -506,8 +514,8 @@ async function replaceStudy(candidate) {
  for(let i=0;i<project.geometry.length;i++)await viewport?.addAsset(project.geometry[i],scenes[i]);
  const robots = project.libraryRobots ?? [];
  if (viewport && robots.length) {
-   const loaded = await Promise.allSettled(robots.map(robot => viewport.addLibraryRobot(robot)));
-   if (loaded.some(result => result.status === 'rejected')) toast('Some library robot meshes could not be loaded. Reopen the Study to retry.', true);
+   const loaded = await Promise.allSettled(robots.map(robot => viewport.addLibraryRobot(robot,instanceResource(robot),asset=>studies.store.assetData(asset))));
+   if (loaded.some(result => result.status === 'rejected')) toast('Some library resource geometry could not be loaded. Reopen the Study to retry.', true);
  }
  $('project-name').value=project.name;$('tool-length').value=motion.toolLength;$('asset-properties').hidden=true;$('library-robot-properties').hidden=true;
  compile();renderLive();renderObjects();
@@ -519,6 +527,7 @@ async function applyMechanism(model) {
  if(project.robot?.assetId)viewport?.resetAssetPose(project.robot.assetId);
  if(model.assetId){
   const asset=project.geometry.find(a=>a.id===model.assetId);
+  if(!viewport)throw new Error('A 3D viewport is required to review and bind moving components.');
   model.baseMatrix=viewport.placement(asset).toArray();viewport.bindModel(model);
  }
  project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();
@@ -528,25 +537,62 @@ async function applyMechanism(model) {
  $('tool-length').value = motion.toolLength;
  buildJog();await viewport?.setModel(model);changed();renderLive();renderObjects();viewport?.fit();
  selectRobot(project);
+ $('robot-center').hidden=false;
  toast('Mechanism applied. Jog each joint to verify the link bindings and direction.');
 }
 const editor=new KinematicsEditor({getProject:()=>project,getViewport:()=>viewport,onApply:applyMechanism,download});
 $('open-kinematics').onclick=()=>{stop();editor.open(selectedObject?.id);};
 const libraryDialog = $('global-libraries-dialog');
 const resourceList = $('library-resource-list');
-for (const resource of ROBOT_RESOURCES) {
-  const option = new Option(`${resource.model.name} · v${resource.version}`, `${resource.id}@${resource.version}`);
-  resourceList.add(option);
+const insertResource = $('insert-library-robot');
+const openPublish = $('open-publish-resource');
+const publishDialog = $('publish-resource-dialog');
+const publishSource = $('publish-resource-source');
+const publishType = $('publish-resource-type');
+const publishName = $('publish-resource-name');
+const publishButton = $('publish-resource');
+const cancelPublish = $('cancel-publish-resource');
+const jtAssets = () => project.geometry.filter(asset => asset.format === 'jt');
+let publishId;
+let libraryRequest = 0;
+
+function showLibraryError(error) {
+  $('library-error').textContent = error.message;
+  $('library-error').hidden = false;
 }
-$('open-global-libraries').onclick=()=>{stop();libraryDialog.showModal();};
-$('insert-library-robot').onclick=async()=>{
-  const button = $('insert-library-robot');
+
+async function openLibrary(selectResource) {
+  const request = ++libraryRequest;
+  stop();
+  $('library-error').hidden = true;
+  openPublish.disabled = !jtAssets().length;
+  const builtIn = ROBOT_RESOURCES.map(({ id, version, model }) => ({ id, version, name: model.name }));
+  const options = resources => resources.map(({ id, version, name }) => new Option(`${name} · v${version}`, `${id}@${version}`));
+  resourceList.replaceChildren(...options(builtIn));
+  insertResource.disabled = true;
+  libraryDialog.showModal();
+  try {
+    const resources = await studies.store.listResources();
+    if (!libraryDialog.open || request !== libraryRequest) return;
+    resourceList.append(...options(resources));
+    if (selectResource) resourceList.value = `${selectResource.id}@${selectResource.version}`;
+  } catch (error) {
+    if (libraryDialog.open && request === libraryRequest) showLibraryError(error);
+  } finally {
+    if (request === libraryRequest) insertResource.disabled = false;
+  }
+}
+
+$('open-global-libraries').onclick = () => openLibrary();
+insertResource.onclick = async () => {
   const [id, version] = resourceList.value.split('@');
   const robots = project.libraryRobots ?? [];
   try {
-    button.disabled = true;
-    const robot = createLibraryRobot(robotResource(id, Number(version)), robots, Boolean(project.mechanismId));
-    await viewport?.addLibraryRobot(robot);
+    insertResource.disabled = true;
+    $('close-library').disabled = openPublish.disabled = true;
+    const resource = await studies.store.getResource(id, Number(version));
+    const robot = createLibraryRobot(resource, robots, Boolean(project.mechanismId || project.geometry.length));
+    await viewport?.addLibraryRobot(robot, resource, asset => studies.store.assetData(asset));
     project.version = 4;
     project.libraryRobots = [...robots, robot];
     libraryDialog.close();
@@ -554,15 +600,66 @@ $('insert-library-robot').onclick=async()=>{
     persist();
     viewport?.fit();
   } catch (error) {
-    $('library-error').textContent = error.message;
-    $('library-error').hidden = false;
+    showLibraryError(error);
   } finally {
-    button.disabled = false;
+    insertResource.disabled = $('close-library').disabled = false;
+    openPublish.disabled = !jtAssets().length;
   }
 };
-libraryDialog.addEventListener('close', () => { $('library-error').hidden = true; });
-libraryDialog.addEventListener('cancel', event => { if ($('insert-library-robot').disabled) event.preventDefault(); });
-$('close-library').onclick=()=>{if(!$('insert-library-robot').disabled)libraryDialog.close();};
+libraryDialog.addEventListener('cancel', event => { if ($('close-library').disabled) event.preventDefault(); });
+$('close-library').onclick = () => libraryDialog.close();
+
+function publicationSource() {
+  const asset = jtAssets().find(entry => entry.id === publishSource.value);
+  return { asset, model: project.robot?.assetId === asset?.id ? project.robot : null };
+}
+publishSource.onchange = () => {
+  const { model } = publicationSource();
+  publishType.options[0].disabled = !model;
+  publishType.value = model ? 'mechanism' : 'static';
+  publishType.onchange();
+};
+publishType.onchange = () => {
+  const { asset, model } = publicationSource();
+  const articulated = publishType.value === 'mechanism';
+  publishName.value = (articulated ? model.name : asset.name.replace(/\.jt$/i, '')).slice(0, 64);
+  $('publish-resource-details').textContent = articulated
+    ? `${model.joints.length} joints and their component bindings will be published at the reference pose. Verify joint direction and travel in Robot Center before publishing.`
+    : 'This file will be published as static geometry. Apply a mechanism in Kinematics Editor to publish it with moving joints.';
+  $('publish-resource-error').hidden = true;
+};
+openPublish.onclick = () => {
+  const assets = jtAssets();
+  if (!assets.length) return;
+  publishSource.replaceChildren(...assets.map(asset => new Option(asset.name, asset.id)));
+  publishSource.value = assets.find(asset => asset.id === project.robot?.assetId)?.id ?? assets[0].id;
+  publishId = `jt-${crypto.randomUUID()}`;
+  publishSource.onchange();
+  libraryDialog.close();
+  publishDialog.showModal();
+};
+cancelPublish.onclick = () => publishDialog.close();
+publishDialog.addEventListener('cancel', event => { if (publishButton.disabled) event.preventDefault(); });
+$('publish-resource-form').onsubmit = async event => {
+  event.preventDefault();
+  const source = publicationSource();
+  const model = publishType.value === 'mechanism' ? source.model : null;
+  const name = publishName.value.trim();
+  if (!name || !source.asset || publishButton.disabled) return;
+  publishButton.disabled = cancelPublish.disabled = publishSource.disabled = publishType.disabled = publishName.disabled = true;
+  $('publish-resource-error').hidden = true;
+  try {
+    const resource = await studies.store.publishResource(publishId, { ...model, name, joints: model?.joints ?? [] }, source.asset, project.toolLength);
+    publishDialog.close();
+    toast(`Published ${resource.model.name} · v${resource.version} to Global Libraries.`);
+    await openLibrary(resource);
+  } catch (error) {
+    $('publish-resource-error').textContent = error.message;
+    $('publish-resource-error').hidden = false;
+  } finally {
+    publishButton.disabled = cancelPublish.disabled = publishSource.disabled = publishType.disabled = publishName.disabled = false;
+  }
+};
 $('import-geometry').onclick=()=>{stop();$('geometry-file').click();};
 $('geometry-file').onchange=async event=>{
  const files=[...event.target.files];if(!files.length)return;
@@ -577,9 +674,14 @@ $('geometry-file').onchange=async event=>{
    await viewport?.addAsset(asset,scene);project.geometry.push(asset);expandedFiles.add(asset.id);last=asset;
   }
   persist();renderObjects();viewport?.fit();
-  if(last){selectObject(last.id);let devices=[];try{devices=extractJointMetadata(last.metadata,last.name);}catch(error){toast(`Geometry imported. ${error.message}`,true);}
+  if(last){selectObject(last.id);let devices=[];
+   try{devices=extractJointMetadata(last.metadata,last.name);}catch(error){
+    toast(`Geometry imported. ${error.message}`,true);
+    return;
+   }
    if(devices.length){toast(`Imported ${last.name}: ${devices[0].joints.length} joint definitions found. Review them before applying.`);editor.open(last.id);}
-   else toast('Geometry imported. Use Kinematics Editor to define a moving device.');
+   else if(last.format==='jt')toast('JT geometry imported. No supported joint definitions were found. Publish it as static geometry or define joints in Kinematics Editor.');
+   else toast('Geometry imported.');
   }
  }catch(error){toast(`Import failed: ${error.message}`,true);persist();renderObjects();}
  finally{$('import-progress').hidden=true;event.target.value='';}
