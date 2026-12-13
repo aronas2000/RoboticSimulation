@@ -4,6 +4,8 @@
 
 This is a custom robotics research application built with HTML, CSS, JavaScript, Three.js and a standalone WebAssembly JT reader. The workspace uses a desktop-style ribbon, Objects and Operations viewers, a docked Path Editor and a floating Robot Center.
 
+For Codex onboarding, see [repository instructions](AGENTS.md) and the [project handoff](docs/CODEX_HANDOFF.md).
+
 ## What's available
 
 - **KUKA KR 60 HA:** actual link meshes and kinematic dimensions from an openly licensed ROS-Industrial support model.
