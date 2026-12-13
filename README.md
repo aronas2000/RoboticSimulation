@@ -59,6 +59,8 @@ An optional private fixture test can be run with `JT_TEST_FILE=/path/to/model.jt
 
 ## Source and engineering notes
 
+- [Taelox delivery plan](docs/TAELOX_PLAN.md)
+- [Codex handoff](docs/CODEX_HANDOFF.md)
 - [Engineering notes](docs/ENGINEERING.md)
 - [KR 60 HA model source at the pinned revision](https://github.com/isys-vision/kuka_experimental/tree/a4d1b812698378b1f9992651085d409b5de4c6ac/kuka_kr60_support), Apache-2.0; see `public/models/kuka-kr60-ha/LICENSE`.
 - [FerroJT source](https://github.com/filestar/ferrojt/tree/3cf13e72d2199fbf5877b0efcd120e22661c92d3), MIT; see `tools/jt-decoder/vendor/ferrojt/UPSTREAM.md` for the metadata-preservation changes.
