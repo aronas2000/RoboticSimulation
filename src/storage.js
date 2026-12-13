@@ -1,11 +1,47 @@
 import { upgradeProject, validateProject } from './project.js';
 import { fromBase64, toBase64 } from './geometry.js';
+import { isPrivateResourceId, isResourceVersion, libraryResourceKey, MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 
 export class StudyError extends Error {
  constructor(message,status=0){super(message);this.status=status;}
 }
 export class StudyStore {
- constructor(){this.assets=new Map();this.assetHashes=new Map();}
+ constructor(){this.assets=new Map();this.assetHashes=new Map();this.resources=new Map();}
+ resolveResource=(id,version)=>{
+  if(isPrivateResourceId(id)&&isResourceVersion(version)){
+   const resource=this.resources.get(libraryResourceKey(id,version));
+   if(resource)return resource;
+  }
+  return robotResource(id,version);
+ };
+ async libraryCatalog(){return (await (await this.request('/library')).json()).resources;}
+ async getResource(id,version){
+  const key=libraryResourceKey(id,version);
+  if(!isPrivateResourceId(id)||!isResourceVersion(version)||this.resources.has(key))return this.resolveResource(id,version);
+  const {resource}=await (await this.request(`/library/${id}/${version}`)).json();
+  this.resources.set(key,resource);
+  return resource;
+ }
+ async publishResource(fields,base){
+  const path=base?`/library/${base.id}/versions`:'/library';
+  const {resource}=await (await this.request(path,{method:'POST',body:JSON.stringify({...fields,baseVersion:base?.version})})).json();
+  this.resources.set(libraryResourceKey(resource.id,resource.version),resource);
+  return resource;
+ }
+ async archiveResource(id,archived){
+  await this.request(`/library/${id}`,{method:'PATCH',body:JSON.stringify({archived})});
+ }
+ async loadStudyResources(input){
+  const robots=input?.libraryRobots;
+  if(!Array.isArray(robots)||robots.length>MAX_LIBRARY_ROBOTS)return;
+  const pins=new Map();
+  for(const robot of robots){
+   if(isPrivateResourceId(robot?.resourceId)&&isResourceVersion(robot.resourceVersion)){
+    pins.set(libraryResourceKey(robot.resourceId,robot.resourceVersion),[robot.resourceId,robot.resourceVersion]);
+   }
+  }
+  await Promise.all([...pins.values()].map(([id,version])=>this.getResource(id,version)));
+ }
  async request(path,options={}){
   let response;
   try{response=await fetch(`/api${path}`,{...options,headers:{...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});}
@@ -18,7 +54,8 @@ export class StudyStore {
  async list(){return (await (await this.request('/studies')).json()).studies;}
  async get(id){return (await this.request(`/studies/${id}`)).json();}
  async prepare(input){
-  const document=upgradeProject(structuredClone(input));
+  await this.loadStudyResources(input);
+  const document=upgradeProject(structuredClone(input),this.resolveResource);
   for(let i=0;i<document.geometry.length;i++){
    const asset=document.geometry[i],source=input.geometry[i];
    if(!asset.assetRef){
@@ -34,10 +71,11 @@ export class StudyStore {
    if(asset.base64)this.assets.set(asset.assetRef,asset.base64);
    delete asset.base64;
   }
-  return validateProject(document);
+  return validateProject(document,this.resolveResource);
  }
  async hydrate(input){
-  const document=upgradeProject(input);
+  await this.loadStudyResources(input);
+  const document=upgradeProject(input,this.resolveResource);
   for(const asset of document.geometry){
    if(asset.base64)continue;
    if(!this.assets.has(asset.assetRef)){

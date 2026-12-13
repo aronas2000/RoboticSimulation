@@ -192,7 +192,7 @@ export class Studies {
    // Close the naming dialog while asking about the current unsaved document.
    if(!this.copyMode&&this.session.dirty){$('new-study-dialog').close();if(!await this.mayLeave())return;}
    this.stop();await this.session.queue;
-   const document=this.copyMode?duplicateStudy(this.getDocument(),name):createBlankStudy(name);
+   const document=this.copyMode?duplicateStudy(this.getDocument(),name,this.store.resolveResource):createBlankStudy(name);
    const result=await this.store.create(document,{id:this.createKey});
    if(this.copyMode&&this.session.dirty)await this.session.discard();
    await this.activate(result,result.document);
@@ -228,7 +228,8 @@ export class Studies {
     if(answer==='cancel')return;
     if(answer==='recover'){
      if(stale){
-      const copy=duplicateStudy(draft.document,`${draft.document.name.slice(0,53)} recovered`);
+      await this.store.loadStudyResources(draft.document);
+      const copy=duplicateStudy(draft.document,`${draft.document.name.slice(0,53)} recovered`,this.store.resolveResource);
       const recovered=await this.store.create(copy);await this.activate(recovered,recovered.document);return;
      }
      input=draft.document;dirty=true;

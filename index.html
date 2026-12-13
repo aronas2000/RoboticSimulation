@@ -90,6 +90,7 @@
  <div class="property-triple"><label>A<input id="library-robot-a" type="number" step="any" required></label><label>B<input id="library-robot-b" type="number" step="any" required></label><label>C<input id="library-robot-c" type="number" step="any" required></label></div>
  <small>Placement in world coordinates (mm / degrees)</small>
  <div class="property-buttons"><button type="submit">Apply placement</button><button type="button" id="remove-library-robot">Remove robot</button></div>
+ <div class="property-buttons"><button type="button" id="update-library-robot" hidden>Update resource version</button></div>
 </form>
 </div><div id="asset-properties" hidden><label>Name<input id="asset-name" maxlength="256"></label><div class="property-pair"><label>Units<select id="asset-units"><option value="mm">Millimeters</option><option value="m">Meters</option><option value="in">Inches</option></select></label><label>Up axis<select id="asset-up"><option>Z</option><option>Y</option></select></label></div><div class="property-triple"><label>X<input id="asset-x" type="number" step="1"></label><label>Y<input id="asset-y" type="number" step="1"></label><label>Z<input id="asset-z" type="number" step="1"></label></div><div class="property-triple"><label>A<input id="asset-a" type="number" step="1"></label><label>B<input id="asset-b" type="number" step="1"></label><label>C<input id="asset-c" type="number" step="1"></label></div><small>Placement: mm / degrees, relative to WORLD</small><div class="property-buttons"><button id="asset-apply">Apply placement</button><button id="asset-remove">Remove file</button></div></div></section><div class="dock-tab">Objects</div></aside>
  <div id="resize-objects" class="splitter vertical"></div>
@@ -108,9 +109,33 @@
 
 <dialog id="global-libraries-dialog" class="study-dialog" aria-labelledby="library-title">
  <div class="dialog-heading"><h2 id="library-title">Global Libraries</h2></div>
- <label class="study-field">Robot resource<select id="library-resource-list"></select></label>
+ <fieldset id="library-catalog">
+  <label class="study-field">Search resources<input type="search" id="library-search" placeholder="Name or folder"></label>
+  <label id="library-archived-label"><input type="checkbox" id="library-archived"> Show archived resources</label>
+  <label class="study-field">Robot resource<select id="library-resource-list"></select></label>
+  <p id="library-status" role="status" hidden></p>
+  <div id="library-preview" hidden>
+   <img src="/images/kr60ha-hero.webp" alt="KUKA KR 60 HA reference geometry" width="180" height="120">
+   <div><strong id="library-resource-name"></strong><p id="library-description"></p><p id="library-home"></p></div>
+  </div>
+  <div id="library-management" class="library-buttons">
+   <button type="button" id="save-library-resource" class="button">Save as Library Resource</button>
+   <button type="button" id="new-library-version" class="button">Create New Version</button>
+   <button type="button" id="archive-library-resource" class="button">Archive</button>
+  </div>
+ </fieldset>
+ <form id="publish-library-form" hidden>
+  <fieldset id="library-publication">
+   <h3 id="library-publish-title"></h3>
+   <label class="study-field">Resource name<input id="library-name" maxlength="64" required></label>
+   <label class="study-field">Folder<input id="library-category" maxlength="64" placeholder="Robots"></label>
+   <label class="study-field">Description<input id="library-notes" maxlength="300"></label>
+   <fieldset class="library-joints"><legend>Home pose (degrees)</legend><div id="library-joints"></div></fieldset>
+   <div class="library-buttons"><button type="submit" class="button primary">Publish version</button><button type="button" id="cancel-library-publication" class="button">Back to catalog</button></div>
+  </fieldset>
+ </form>
  <p id="library-error" class="form-error" role="alert" hidden></p>
- <div class="dialog-actions"><button id="close-library">Cancel</button><button id="insert-library-robot" class="primary">Insert robot</button></div>
+ <div class="dialog-actions"><button id="close-library">Close</button><button id="insert-library-robot" class="primary">Insert robot</button></div>
 </dialog>
 <dialog id="manage-study-dialog" class="study-dialog" aria-labelledby="manage-study-title">
  <form id="manage-study-form">

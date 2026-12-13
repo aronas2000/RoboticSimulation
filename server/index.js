@@ -1,4 +1,5 @@
-import { createBlankStudy, upgradeProject, validateProject } from '../src/project.js';
+import { createBlankStudy, upgradeProject, validateJoints } from '../src/project.js';
+import { isPrivateResourceId, isResourceVersion, libraryResourceKey, MAX_LIBRARY_ROBOTS, robotResource } from '../src/library.js';
 
 const MAX_DOCUMENT=1500*1024,MAX_ASSET=100*1024*1024;
 const HASH=/^[a-f0-9]{64}$/,ID=/^[a-zA-Z0-9_-]{1,100}$/;
@@ -22,8 +23,29 @@ async function readJSON(request){
 }
 
 async function documentForDatabase(input,db,owner){
+ const pins=new Map();
+ if(Array.isArray(input?.libraryRobots)&&input.libraryRobots.length<=MAX_LIBRARY_ROBOTS){
+  for(const robot of input.libraryRobots){
+   if(isPrivateResourceId(robot?.resourceId)&&isResourceVersion(robot.resourceVersion)){
+    pins.set(libraryResourceKey(robot.resourceId,robot.resourceVersion),[robot.resourceId,robot.resourceVersion]);
+   }
+  }
+ }
+ const resources=new Map();
+ if(pins.size){
+  const rows=await Promise.all([...pins.values()].map(([id,version])=>
+   db.prepare('SELECT definition_json FROM library_versions WHERE owner_id=? AND resource_id=? AND version=?').bind(owner,id,version).first()));
+  for(const row of rows.filter(Boolean)){
+   const resource=JSON.parse(row.definition_json);
+   resources.set(libraryResourceKey(resource.id,resource.version),resource);
+  }
+ }
  let document;
- try{document=validateProject(upgradeProject(input));}catch(error){fail(400,error.message);}
+ try{
+  document=upgradeProject(input,(id,version)=>isPrivateResourceId(id)&&isResourceVersion(version)
+   ?resources.get(libraryResourceKey(id,version))??robotResource(id,version)
+   :robotResource(id,version));
+ }catch(error){fail(400,error.message);}
  let totalBytes=0;
  for(const asset of document.geometry){
   if(asset.base64||!HASH.test(asset.assetRef??''))fail(400,'Upload Study geometry before saving.');
@@ -47,6 +69,81 @@ function studyResult(row){
  study.favorite=Boolean(study.favorite);return study;
 }
 
+function libraryText(value,max,label,required=false){
+ const text=typeof value==='string'?value.trim():'';
+ if(text.length>max||(required&&!text))fail(400,`${label} must contain ${required?'1–':'at most '}${max} characters.`);
+ return text;
+}
+
+function libraryDefinition(body,id,version,source){
+ const name=libraryText(body.name,64,'Resource name',true);
+ const category=libraryText(body.category,64,'Folder')||'Robots';
+ const description=libraryText(body.description,300,'Description');
+ let home;
+ try{home=validateJoints(body.home??source.model.home,source.model);}
+ catch{fail(400,'The home pose must be within the joint limits.');}
+ return {
+  id,version,category,description,source:source.source??{id:source.id,version:source.version},
+  model:{...source.model,name,home},meshDirectory:source.meshDirectory,
+  components:source.components??['base_link',...source.model.joints.map((_,index)=>`link_${index+1}`)],
+  frames:source.frames??['base','flange'],
+ };
+}
+
+async function libraryApi(request,db,owner,path){
+ if(path==='/api/library'&&request.method==='GET'){
+  const {results}=await db.prepare(`SELECT v.resource_id AS id,v.version,
+   json_extract(v.definition_json,'$.model.name') AS name,
+   json_extract(v.definition_json,'$.category') AS category,
+   r.archived,v.published_at
+   FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
+   WHERE v.owner_id=? ORDER BY lower(category),lower(name),v.resource_id,v.version DESC`).bind(owner).all();
+  return json({resources:results.map(row=>({...row,archived:Boolean(row.archived)}))});
+ }
+ if(path==='/api/library'&&request.method==='POST'){
+  const body=await readJSON(request);
+  const id=`robot-${crypto.randomUUID()}`;
+  const resource=libraryDefinition(body??{},id,1,robotResource('kuka-kr60-ha',1));
+  await db.batch([
+   db.prepare('INSERT INTO library_resources(owner_id,id) VALUES(?,?)').bind(owner,id),
+   db.prepare('INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at) VALUES(?,?,?,?,?)')
+    .bind(owner,id,1,JSON.stringify(resource),timestamp()),
+  ]);
+  return json({resource},201);
+ }
+ const match=path.match(/^\/api\/library\/([^/]+)(?:\/(\d+|versions))?$/);
+ if(!match||!isPrivateResourceId(match[1]))fail(404,'Library resource not found.');
+ const [,id,action]=match;
+ if(request.method==='GET'&&isResourceVersion(Number(action))){
+  const row=await db.prepare('SELECT definition_json FROM library_versions WHERE owner_id=? AND resource_id=? AND version=?')
+   .bind(owner,id,Number(action)).first();
+  if(!row)fail(404,'Library resource version not found.');
+  return json({resource:JSON.parse(row.definition_json)});
+ }
+ const current=await db.prepare(`SELECT v.version,v.definition_json,r.archived
+  FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
+  WHERE v.owner_id=? AND v.resource_id=? ORDER BY v.version DESC LIMIT 1`).bind(owner,id).first();
+ if(!current)fail(404,'Library resource not found.');
+ if(!action&&request.method==='PATCH'){
+  const body=await readJSON(request);
+  if(typeof body?.archived!=='boolean')fail(400,'Invalid archive state.');
+  await db.prepare('UPDATE library_resources SET archived=? WHERE owner_id=? AND id=?').bind(Number(body.archived),owner,id).run();
+  return json({archived:body.archived});
+ }
+ if(action==='versions'&&request.method==='POST'){
+  const body=await readJSON(request);
+  if(current.archived||body?.baseVersion!==current.version)fail(409,'The library resource changed. Refresh the catalog and try again.');
+  const resource=libraryDefinition(body,id,current.version+1,JSON.parse(current.definition_json));
+  const result=await db.prepare(`INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at)
+   SELECT owner_id,id,?,?,? FROM library_resources WHERE owner_id=? AND id=? AND archived=0
+   AND (SELECT MAX(version) FROM library_versions WHERE owner_id=? AND resource_id=?)=?`)
+   .bind(resource.version,JSON.stringify(resource),timestamp(),owner,id,owner,id,current.version).run();
+  if(!result.meta.changes)fail(409,'The library resource changed. Refresh the catalog and try again.');
+  return json({resource},201);
+ }
+ fail(405,'Unsupported library command.');
+}
+
 async function api(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  if(path==='/api/health'&&request.method==='GET'){
@@ -60,6 +157,7 @@ async function api(request,env){
  if(!['GET','HEAD'].includes(request.method)){
   const origin=request.headers.get('origin');if(origin&&origin!==url.origin)fail(403,'This request must come from the application.');
  }
+ if(path==='/api/library'||path.startsWith('/api/library/'))return libraryApi(request,db,owner,path);
  const assetMatch=path.match(/^\/api\/assets\/([a-f0-9]{64})$/);
  if(assetMatch){
   const hash=assetMatch[1],key=`${encodeURIComponent(owner)}/${hash}`;

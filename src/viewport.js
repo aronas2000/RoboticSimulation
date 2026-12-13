@@ -234,21 +234,23 @@ export class Viewport {
     });
   }
 
-  async addLibraryRobot(instance) {
-    const resource = robotResource(instance.resourceId, instance.resourceVersion);
+  async addLibraryRobot(instance, resource = robotResource(instance.resourceId, instance.resourceVersion)) {
     const meshes = await loadRobotMeshes(resource.meshDirectory);
     const root = new THREE.Group();
     root.userData.libraryRobotId = instance.id;
-    this.library.add(root);
     const links = this.addRobotLinks(root, meshes);
-    this.libraryRobots.set(instance.id, { root, links });
-    this.updateLibraryRobot(instance);
+    const model = libraryRobotModel(instance, resource);
+    this.poseRobotLinks(links, forward(instance.currentJoints, instance.toolLength, model), model);
+    root.visible = instance.visible;
+    this.removeLibraryRobot(instance.id);
+    this.library.add(root);
+    this.libraryRobots.set(instance.id, { root, links, resource });
   }
 
   updateLibraryRobot(instance, showTCP = false) {
     const entry = this.libraryRobots.get(instance.id);
     if (!entry) return;
-    const model = libraryRobotModel(instance);
+    const model = libraryRobotModel(instance, entry.resource);
     const fk = forward(instance.currentJoints, instance.toolLength, model);
     entry.root.visible = instance.visible;
     this.poseRobotLinks(entry.links, fk, model);
