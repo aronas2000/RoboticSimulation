@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createDemo,validateProject} from '../src/project.js';
 import {compileProgram,sampleProgram,traceProgram} from '../src/motion.js';
 import {axisDuration,progressTime} from '../src/timing.js';
-import {cycleTimeReport,playbackBoundaries,stepTime,selectedPlaybackRange,jointSeries,cycleTimeCSV,samplePlayback} from '../src/cycle-time.js';
+import {cycleTimeReport,playbackBoundaries,stepTime,selectedPlaybackRange,contiguousPlaybackRange,jointSeries,cycleTimeCSV,samplePlayback} from '../src/cycle-time.js';
 import {exportKRL} from '../src/krl.js';
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+' != '+b);
@@ -70,4 +70,22 @@ test('selected playback retains its own endpoint identity rather than the follow
  assert.equal(end.targetId,'move');
  assert.deepEqual(end.joints,p.targets[0].joints);
  assert.ok(end.velocities.every(v=>v===0));
+});
+
+test('selected range playback includes all inbound moves and dwell and clamps to its own endpoints',()=>{
+ const p=single();
+ for(const [id,angle,dwell] of [['second',30,1.25],['third',-20,2],['fourth',10,0]])p.targets.push({...p.targets[0],id,name:id,joints:[angle,...p.startJoints.slice(1)],dwellSeconds:dwell});
+ const program=compileProgram(p),second=program.segments[1],third=program.segments[2];
+ const range=contiguousPlaybackRange(program,['third','second']);
+ assert.deepEqual(range,{start:second.start,end:third.start+third.duration});
+ assert.equal(contiguousPlaybackRange(program,['move','third']),null);
+ assert.equal(contiguousPlaybackRange(program,['missing']),null);
+ assert.equal(contiguousPlaybackRange(program,[]),null);
+ assert.deepEqual(contiguousPlaybackRange(program,['second']),selectedPlaybackRange(program,'second'));
+ assert.equal(samplePlayback(program,-1,range).targetId,'second');
+ const end=samplePlayback(program,program.duration+1,range);
+ assert.equal(end.targetId,'third');assert.deepEqual(end.joints,p.targets[2].joints);assert.equal(end.phase,'dwell');
+ assert.equal(stepTime(program,range.start,-1,range),range.start);
+ assert.equal(stepTime(program,range.end,1,range),range.end);
+ assert.equal(stepTime(program,third.start+third.motionDuration,1,range),range.end);
 });

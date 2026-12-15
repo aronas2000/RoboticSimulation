@@ -1051,7 +1051,7 @@ function teachLocation(index = activePath.targets.length) {
     setLocationSelection(target.id);
   });
   showPaths();
-  $('targets-body').querySelector('[data-id="' + CSS.escape(selectedId ?? '') + '"]')?.scrollIntoView({block:'nearest'});
+  pathEditor?.revealLocation(selectedId);
 }
 
 function deleteLocations(label = 'Delete locations') {
@@ -1170,7 +1170,7 @@ function cancelPathPick(){
  pathPickDraft=null;
  $('path-pick-instruction').hidden=true;
  if(viewport){viewport.pathPickMode=false;viewport.element.classList.remove('path-picking');viewport.cancelPointerGesture?.();}
- refreshPathPickCommands();updateSimulationCommands();
+ refreshPathPickCommands();updateSimulationCommands();pathEditor?.refresh();
 }
 function startPathPick(){
  if(!viewport||!program?.segments.length||!canTeach()||frameDraft)return;
@@ -1181,12 +1181,12 @@ function startPathPick(){
  viewport.pathPickMode=true;viewport.element.classList.add('path-picking');
  $('path-pick-instruction').hidden=false;
  $('path-pick-instruction').textContent='Add Location by Pick: click a displayed path segment. Esc cancels.';
- refreshPathPickCommands();updateSimulationCommands();viewport.element.focus({preventScroll:true});
+ refreshPathPickCommands();updateSimulationCommands();pathEditor?.refresh();viewport.element.focus({preventScroll:true});
 }
 function capturePathPick(event){
  const draft=pathPickDraft;
  if(!draft)return;
- if(draft.world!==project.worldFrameId||draft.program!==program||!isCurrentLocation(draft.owner)||!canTeach()){cancelPathPick();toast('Operation changed. Start Add Location by Pick again.',true);return;}
+ if(studies?.busy||draft.world!==project.worldFrameId||draft.program!==program||!isCurrentLocation(draft.owner)||!canTeach()){cancelPathPick();toast('Operation changed. Start Add Location by Pick again.',true);return;}
  try{
   if(!viewport.path.visible)throw Error('Display the current path before picking.');
   const hit=closestTracePoint(traces,point=>viewport.projectTracePoint(point),{x:event.clientX,y:event.clientY});
@@ -1794,7 +1794,7 @@ function renameTreeOperation(row,name){
  if(!location&&robot.paths.some(p=>p!==path&&p.name.toLowerCase()===name.toLowerCase()))throw Error('Enter a unique path name for this robot.');
  if(location){if(location.name===name)return;const wasActive=robot===motion&&path===activePath;if(!wasActive)throw Error('Set this operation current before editing its locations.');pathEdit('Rename location',()=>{location.name=name;});}
  else if(robot===motion&&path===activePath)pathEdit('Rename path',()=>{path.name=name;});
- else {stop();path.name=name;persist();renderOperations();}
+ else {stop();path.name=name;persist();renderOperations();renderRows();}
 }
 function reorderOperationLocations(source,destination,before){
  if(!isCurrentLocation(source)||!isCurrentLocation(destination))throw Error('Set the same operation current before reordering its locations.');
@@ -2798,7 +2798,7 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
  }
  renderPickReference();renderRobotCenter();persist();renderOperations();renderObjects();
 }});
-pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult?.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
+pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
 const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe

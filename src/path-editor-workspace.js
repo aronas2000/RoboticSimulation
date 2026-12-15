@@ -130,12 +130,13 @@ export class PathEditorWorkspace{
   if(this.editing&&activeKey===this.activeKey&&this.getCanEdit(this.editing.row.owner)&&this.table.contains(this.editing.input))return;
   if(this.editing)this.editing=null;
   this.loaded=resolveLoadedPaths(this.loaded,this.available(),active);
+  const loadedKeys=new Set(this.loaded.map(pathKey));this.collapsed=new Set([...this.collapsed].filter(k=>loadedKeys.has(k)));
   if(activeKey!==this.activeKey){this.activeKey=activeKey;this.collapsed.delete(activeKey);this.cursor=this.anchor=null;}
   this.renderHeader();this.rows=[];this.rowMap=new Map();
   const defs=visibleColumns(this.prefs),html=[];
   for(const owner of this.loaded){
    const k=pathKey(owner),op=this.operations.get(k);if(!op)continue;
-   const current=k===activeKey,expanded=!this.collapsed.has(k),data=this.operationData(op,current);
+   const current=k===activeKey,expanded=!this.collapsed.has(k),data=expanded?this.operationData(op,current):null;
    html.push('<tr class="path-operation-row '+(current?'path-operation-current':'')+'" data-path-header="'+esc(k)+'"><td colspan="'+defs.length+'"><div class="path-operation-line"><button type="button" data-path-disclosure aria-expanded="'+expanded+'" aria-label="'+(expanded?'Collapse ':'Expand ')+esc(op.path.name)+'">'+(expanded?'▾':'▸')+'</button>'+icon('route')+'<strong>'+esc(op.path.name)+'</strong><span class="path-operation-owner">'+esc(op.robotName)+'</span><small>'+op.path.targets.length+' locations</small>'+(current?'<span class="path-current-label">Current</span>':'<span class="path-readonly-label">Read only</span><button type="button" data-path-activate>Make Current</button><button type="button" data-path-unload aria-label="Unload '+esc(op.path.name)+'" title="Unload from Path Editor">×</button>')+'</div></td></tr>');
    if(!expanded)continue;
    if(!op.path.targets.length){html.push('<tr class="path-empty-row"><td colspan="'+defs.length+'">'+(current?'Teach a location or add one to this operation.':'No locations.')+'</td></tr>');continue;}
@@ -151,6 +152,7 @@ export class PathEditorWorkspace{
   $('empty-targets').hidden=this.loaded.length!==0;
   $('path-loaded-count').textContent=this.loaded.length+' operation'+(this.loaded.length===1?'':'s')+' loaded';
   if(this.cursor&&!this.validCell(this.cursor))this.cursor=this.anchor=null;
+  if(this.anchor&&!this.validCell(this.anchor))this.anchor=this.cursor;
   this.paintCells();
   if(inside&&this.cursor)this.focusCell(this.cursor,false);
   this.refresh();
@@ -175,10 +177,10 @@ export class PathEditorWorkspace{
  focusCell(cell,scroll=true){const element=this.elementFor(cell);if(!element)return;for(const other of this.body.querySelectorAll('[data-grid-cell][tabindex="0"]'))other.tabIndex=-1;element.tabIndex=0;element.focus({preventScroll:true});if(scroll)element.scrollIntoView({block:'nearest',inline:'nearest'});}
  range(){
   if(!this.validCell(this.cursor))return null;
-  const end=this.rowMap.get(this.cursor.key),start=this.validCell(this.anchor)?this.rowMap.get(this.anchor.key):end;
+  const end=this.rowMap.get(this.cursor.key),anchor=this.validCell(this.anchor)?this.anchor:this.cursor,start=this.rowMap.get(anchor.key);
   const rows=this.rows.filter(r=>pathKey(r.owner)===pathKey(end.owner)),columns=visibleColumns(this.prefs).map(c=>c.id);
   const same=pathKey(start.owner)===pathKey(end.owner),a=rows.indexOf(same?start:end),b=rows.indexOf(end);
-  const c=columns.indexOf(same?(this.anchor?.col??this.cursor.col):this.cursor.col),d=columns.indexOf(this.cursor.col);
+  const c=columns.indexOf(same?anchor.col:this.cursor.col),d=columns.indexOf(this.cursor.col);
   return {rows:rows.slice(Math.min(a,b),Math.max(a,b)+1),cols:columns.slice(Math.min(c,d),Math.max(c,d)+1)};
  }
  paintCells(){
@@ -194,7 +196,8 @@ export class PathEditorWorkspace{
  }
  setCursor(cell,{extend=false,select=true,focus=true}={}){
   if(!this.validCell(cell))return;
-  const row=this.rowMap.get(cell.key);
+  let row=this.rowMap.get(cell.key);
+  if(select&&!row.current&&this.getActive().locationIds.size){this.clearActiveSelection();row=this.rowMap.get(cell.key);if(!row)return;}
   if(!extend||!this.validCell(this.anchor)||pathKey(this.rowMap.get(this.anchor.key).owner)!==pathKey(row.owner))this.anchor=cell;
   this.cursor=cell;
   if(select&&row.current&&!this.getActive().locationIds.has(row.target.id))this.selectLocation(row.target.id,false);

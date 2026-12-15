@@ -30,6 +30,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Object and Operation Viewers](TREE_VIEWERS.md) adds persistent nested object groups and compound operation containers, operation-centric navigation, path and object membership editing, inline renaming, visibility indicators, and location reordering. Group membership is separate from engineering ownership and execution. Hosted browser verification remains outstanding.
 
+## PS-style UI/UX milestone 4
+
+[Professional Path Editor](PATH_EDITOR.md) provides multi-operation loading, configurable columns, validated spreadsheet-like cell edits, sampled trajectory location insertion, and contiguous selected-range playback. Existing Study and robot ownership, frame assignments and collision checks remain authoritative. Hosted UI acceptance is still separate.
+
 ## Architecture
 
 | Area | Entry points |
@@ -40,6 +44,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Professional Path Editor | `src/path-editor-model.js`, `src/path-editor-workspace.js`, `src/path-editor.css`, `src/cycle-time.js` |
 | Object and Operation Viewers | `src/tree-viewers.js`, `src/tree-layout.js`, `src/tree-viewers.css` |
 | Graphic Viewer interactions | `src/viewport.js`, `src/picking.js`, `src/viewer-interactions.js`, `src/viewer-workspace.js`, `src/graphic-viewer.css` |
 | Ribbon / command architecture | `src/command-catalog.js`, `src/command-workspace.js`, `src/command-workspace.css` |

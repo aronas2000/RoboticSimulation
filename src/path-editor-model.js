@@ -76,7 +76,7 @@ export function editPathCells(robot,model,targets,patches,{solve=inverse}={}){
  for(const patch of patches){
   if(!byId.has(patch.id)||changes.has(patch.id))throw Error('Invalid or duplicate location edit.');
   const values=patch.values;
-  if(!values||Object.keys(values).some(id=>!COLUMN_BY_ID.get(id)?.editable))throw Error('A read-only column cannot be edited.');
+  if(!values||typeof values!=='object'||Array.isArray(values)||Object.keys(values).some(id=>!COLUMN_BY_ID.get(id)?.editable))throw Error('A read-only column cannot be edited.');
   changes.set(patch.id,values);
  }
  return targets.map(original=>{
@@ -84,7 +84,7 @@ export function editPathCells(robot,model,targets,patches,{solve=inverse}={}){
   try{
    let next=structuredClone(original);
    if(Object.hasOwn(values,'name')){
-    const name=String(values.name).trim();
+    const name=typeof values.name==='string'?values.name.trim():'';
     if(!name||name.length>64)throw Error('Location names must contain 1–64 characters.');
     next.name=name;
    }
@@ -123,6 +123,7 @@ export function editPathCells(robot,model,targets,patches,{solve=inverse}={}){
 export const BULK_FIELDS=new Set(['motion','speed','accelerationPct','dwellSeconds','toolId','baseId']);
 export function singleCellPatches(targets,selected,id,field,value){
  const ids=new Set(selected),chosen=targets.filter(t=>ids.has(t.id));
+ if(!targets.some(t=>t.id===id)||!COLUMN_BY_ID.get(field)?.editable)throw Error('Choose an editable cell in the current operation.');
  const bulk=ids.has(id)&&chosen.length>1&&BULK_FIELDS.has(field);
  if(bulk&&field==='speed'&&new Set(chosen.map(t=>t.motion)).size>1)throw Error('Select a common motion type before editing speed for multiple locations.');
  return (bulk?chosen:[{id}]).map(t=>({id:t.id,values:{[field]:value}}));
@@ -131,7 +132,7 @@ export function singleCellPatches(targets,selected,id,field,value){
 // before parsing; do not interpret formulas or execute clipboard contents.
 export function parseCellTSV(text){
  const value=String(text??'');
- if(!value.trim())throw Error('Clipboard is empty.');
+ if(!value.length)throw Error('Clipboard is empty.');
  if(value.length>1024*1024)throw Error('Clipboard is too large.');
  const rows=[];let row=[],cell='',quoted=false,closed=false;
  const push=()=>{row.push(cell);cell='';closed=false;};
@@ -147,7 +148,7 @@ export function parseCellTSV(text){
  }
  if(quoted)throw Error('Unclosed quoted clipboard cell.');
  if(cell||row.length||closed||!rows.length)line();
- if(rows.some(r=>r.length!==rows[0].length))throw Error('Paste a rectangular range of cells.');
+ if(!rows.length||!rows[0].length||rows.some(r=>r.length!==rows[0].length))throw Error('Paste a rectangular range of cells.');
  if(rows.length*rows[0].length>MAX_PASTE_CELLS)throw Error('Too many pasted cells.');
  return rows;
 }
