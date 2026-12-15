@@ -254,3 +254,18 @@
 .olp-map-grid>div{min-width:0;max-height:260px;overflow:auto}
 .olp-map-grid h3{font-size:13px;margin:6px 0}
 .olp-import-review{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:12px;border:1px solid var(--border);padding:8px}
+
+
+/* Equipment modeling and flange attachment */
+#equipment-dialog{width:min(720px,92vw);max-width:92vw;max-height:88vh;overflow:auto}
+#equipment-dialog hr{border:0;border-top:1px solid var(--border);margin:12px 0}
+.equipment-field{display:flex;flex-direction:column;gap:5px;margin:6px 0}
+.equipment-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.equipment-field select,.equipment-field input,#equipment-dialog .property-triple input{min-width:0;width:100%;background:var(--graphite);color:inherit;border:1px solid var(--border);padding:5px}
+#equipment-dialog .property-triple input{display:block;margin-top:4px}
+.attached-equipment-file{margin-left:16px;border-left:1px solid var(--border)}
+.asset-equipment{border-top:1px solid var(--border);margin-top:8px;padding-top:6px}
+.asset-equipment h3{font-size:12px;margin:2px 0 5px}
+#asset-equipment-jogs{display:grid;gap:5px}
+#asset-equipment-jogs label{display:grid;grid-template-columns:minmax(0,1fr) 75px;gap:5px;align-items:center}
+#asset-equipment-warning{color:#f6c453;overflow-wrap:anywhere}

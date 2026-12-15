@@ -7,6 +7,7 @@ import { parseGLB, fromBase64, listNodes } from './geometry.js';
 import { libraryRobotModel, robotResource } from './library.js';
 import { pointOnMesh } from './picking.js';
 import { worldBodyMatrices } from './collision.js';
+import { equipmentFrame, applyEquipmentJoints } from './equipment.js';
 import { baseWorldMatrix, frameOptions, locationAssignment, toolArgument } from './frames.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
@@ -55,7 +56,7 @@ function childPath(root, object) {
 export class Viewport {
   constructor(element, onPick) {
     this.element = element;
-    this.model=GENERIC;this.assets=new Map();this.linkGroups=[];
+    this.model=GENERIC;this.assets=new Map();this.linkGroups=[];this.equipmentParents=new Map();
     this.onPick = onPick;
     this.pickLevel = 'component';
     this.pickIntent = 'point';
@@ -354,7 +355,7 @@ export class Viewport {
     this.toolShaft.position.z = Math.max(0, length - 0.04) / 2;
     this.toolPalm.position.z = Math.max(0, length - 0.045);
     this.fingers.forEach(finger => { finger.position.z = Math.max(0, length - 0.02); });
-    this.tool.visible = length > 0;
+    this.tool.visible = length > 0 && ![...this.assets.values()].some(entry=>entry.asset.attachment?.robotId===this.robot.userData.localRobotId);
     if (showTCP) this.updateTCP(fk, joints.length > 0);
     this.refreshHighlights();
   }
@@ -422,6 +423,7 @@ export class Viewport {
     this.robotGraphicsVisible = visible;
     this.library.visible = visible;
     this.robot.visible = visible && (this.model.id === GENERIC.id || this.model.visual === 'kuka-kr60-ha');
+    for(const entry of this.assets.values())if(entry.asset.attachment)this.placeEquipmentAsset(entry);
     this.refreshHighlights();
   }
 
@@ -517,7 +519,7 @@ export class Viewport {
     const bounds=new THREE.Box3();
     if(this.robot?.visible)bounds.expandByObject(this.robot);
     if (this.library?.visible) for (const group of this.library.children) if (group.visible) bounds.expandByObject(group);
-    for(const entry of this.assets.values())if(entry.asset.visible)bounds.expandByObject(entry.wrapper);
+    for(const entry of this.assets.values())if(entry.wrapper.visible)bounds.expandByObject(entry.wrapper);
     if(bounds.isEmpty())bounds.set(new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(2,1,2));
     const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],front:[0,-1,.0001]};
     this.frameBounds(bounds, new THREE.Vector3(...directions[view]));
@@ -558,6 +560,7 @@ export class Viewport {
     if(this.assets.has(asset.id))return;
     scene=scene??await parseGLB(fromBase64(asset.base64));
     const wrapper=new THREE.Group();wrapper.name=asset.name;wrapper.add(scene);this.scene.add(wrapper);
+    wrapper.updateMatrixWorld(true);
     const nodes=listNodes(scene);nodes.forEach(n=>{n.object.userData.assetId=asset.id;n.object.userData.assetPath=n.path;n.original=n.object.matrix.clone();});
     const entry={asset,wrapper,scene,nodes};this.assets.set(asset.id,entry);this.placeAsset(asset.id);return entry;
   }
@@ -567,14 +570,43 @@ export class Viewport {
     return matrixFromPose({x,y,z,a,b,c}).multiply(new THREE.Matrix4().makeRotationX(asset.upAxis==='Y'?Math.PI/2:0));
   }
 
+  // All asset wrappers remain scene-level so existing component picking and
+  // persisted mesh paths stay stable. Their matrices follow the flange.
+  syncEquipment(parents) {
+    this.equipmentParents=parents;
+    for(const entry of this.assets.values())if(entry.asset.attachment){
+      const parent=parents.get(entry.asset.attachment.robotId);
+      const previous=entry.lastEquipmentParent;
+      if(!previous||!parent||previous.visible!==parent.visible||!previous.flange.equals(parent.flange))this.placeEquipmentAsset(entry);
+      entry.lastEquipmentParent=parent;
+    }
+    if(this.model.id==='generic-6r-v1'&&this.tool){
+      const length=typeof this.lastToolLength==='number'?this.lastToolLength:0;
+      this.tool.visible=length>0&&![...this.assets.values()].some(entry=>entry.asset.attachment?.robotId===this.robot.userData.localRobotId);
+    }
+    this.refreshHighlights();
+  }
+
+  placeEquipmentAsset(entry) {
+    const {asset,wrapper}=entry;
+    const parent=asset.attachment?this.equipmentParents.get(asset.attachment.robotId):null;
+    const available=!asset.attachment||Boolean(parent?.flange);
+    // During Study hydration the parent may not have loaded yet. Do not show
+    // a flange-relative asset as if it were at its world origin.
+    const frame=available?equipmentFrame(asset,parent?.flange):equipmentFrame({...asset,attachment:undefined});
+    const unit={m:1,mm:.001,in:.0254}[asset.units];
+    wrapper.matrixAutoUpdate=false;
+    wrapper.matrix.copy(frame).multiply(new THREE.Matrix4().makeRotationX(asset.upAxis==='Y'?Math.PI/2:0)).scale(new THREE.Vector3(unit,unit,unit));
+    wrapper.matrixWorldNeedsUpdate=true;
+    wrapper.visible=asset.visible!==false&&available&&(!parent||(parent.visible!==false&&this.robotGraphicsVisible));
+    entry.nodes.forEach(node=>{node.object.visible=!asset.hiddenNodes.includes(node.path);});
+    entry.equipmentMissing=available?applyEquipmentJoints(entry,frame):['Robot flange unavailable'];
+    wrapper.updateMatrixWorld(true);
+  }
+
   placeAsset(id) {
     const entry=this.assets.get(id);if(!entry)return;
-    const {asset,wrapper}=entry;wrapper.matrixAutoUpdate=false;
-    const unit={m:1,mm:.001,in:.0254}[asset.units];
-    wrapper.matrix.copy(this.placement(asset)).scale(new THREE.Vector3(unit,unit,unit));
-    wrapper.visible=asset.visible;
-    entry.nodes.forEach(n=>{n.object.visible=!asset.hiddenNodes.includes(n.path);});
-    wrapper.updateMatrixWorld(true);
+    this.placeEquipmentAsset(entry);
     if(this.lastJoints?.length===this.model.joints.length)this.applyBindings(forward(this.lastJoints,this.lastToolLength,this.model));
     this.refreshHighlights();
   }

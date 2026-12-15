@@ -542,3 +542,32 @@ test('controller profiles, frame mappings and KRL metadata persist through Study
  const invalid=structuredClone(opened);invalid.olp.tools[0].frameId='missing';
  assert.equal((await request(url,'PUT',{document:invalid,baseRevision:2})).status,400);
 });
+
+
+test('equipment attachments and component positions persist with private geometry and remap on Save As',async()=>{
+ const {request,env}=fixture();
+ const bytes=new Uint8Array([7,9,12]),assetRef=await hash(bytes);
+ const uploaded=await worker.fetch(new Request('https://simulation.test/api/assets/'+assetRef,{method:'PUT',headers:{'oai-authenticated-user-id':'owner-a','Content-Length':String(bytes.length)},body:bytes}),env);
+ assert.equal(uploaded.status,201);
+ const resource=ROBOT_RESOURCES[0],a=createLibraryRobot(resource,[]),b=createLibraryRobot(resource,[a]);
+ const document=upgradeStudyPaths({...createBlankStudy('Tool cell'),version:4,libraryRobots:[a,b]});
+ const geometry=(id,robot,value)=>({id,name:id,format:'glb',assetRef,units:'mm',upAxis:'Z',position:[0,0,100],rotation:[0,0,0],visible:true,hiddenNodes:[],attachment:{robotId:robot.id},equipment:{category:'tool',joints:[{id:'jaw',name:'Jaw',path:'0/0',type:'prismatic',axis:[1,0,0],pivot:[0,0,0],min:0,max:50,value}]}});
+ document.geometry=[geometry('gripper-a',a,10),geometry('gripper-b',b,25)];
+ document.collisionSets=[{id:'test',name:'Tools',enabled:true,ignoreAdjacent:true,clearanceMm:10,groupA:[{kind:'asset',id:'gripper-a'}],groupB:[{kind:'robot',id:b.id}]}];
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const url='/studies/'+created.body.study.id;
+ let opened=(await request(url)).body.document;
+ assert.deepEqual(opened.geometry.map(asset=>asset.attachment.robotId),[a.id,b.id]);
+ opened.geometry[0].equipment.joints[0].value=40;
+ assert.equal((await request(url,'PUT',{document:opened,baseRevision:1})).status,200);
+ opened=(await request(url)).body.document;
+ assert.deepEqual(opened.geometry.map(asset=>asset.equipment.joints[0].value),[40,25]);
+ const copy=duplicateStudy(opened,'Copy tool cell');
+ assert.deepEqual(copy.geometry.map(asset=>asset.attachment.robotId),copy.libraryRobots.map(robot=>robot.id));
+ assert.notEqual(copy.geometry[0].id,opened.geometry[0].id);
+ assert.equal(copy.collisionSets[0].groupA[0].id,copy.geometry[0].id);
+ assert.equal(copy.collisionSets[0].groupB[0].id,copy.libraryRobots[1].id);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+ const invalid=structuredClone(opened);invalid.geometry[0].attachment.robotId='missing';
+ assert.equal((await request(url,'PUT',{document:invalid,baseRevision:2})).status,400);
+});

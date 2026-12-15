@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Matrix4,Vector3,Group,Mesh,BoxGeometry,MeshBasicMaterial} from 'three';
+import {GENERIC} from '../src/models.js';
+import {forward,matrixFromPose} from '../src/robot.js';
+import {equipmentFrame,reparentEquipment,validateEquipment,applyEquipmentJoints,validateEquipmentAssets} from '../src/equipment.js';
+import {captureCollisionScene} from '../src/collision-scene.js';
+import {worldBodyMatrices,prepareCollisionScene,evaluateCollisionPose,scanCollisionPath} from '../src/collision.js';
+import {compileProgram} from '../src/motion.js';
+import {createDemo,createKukaStudy,upgradeStudyPaths,validateProject,duplicateStudy} from '../src/project.js';
+
+const nearMatrix=(a,b)=>assert.ok(a.elements.every((value,i)=>Math.abs(value-b.elements[i])<1e-8));
+const asset=(id='tool')=>({id,name:'Gripper',format:'glb',base64:'AQIDBA==',units:'mm',upAxis:'Z',position:[400,-200,850],rotation:[35,10,-25],visible:true,hiddenNodes:[]});
+const joint=(extra={})=>({id:'jaw',name:'Jaw',path:'0/0',type:'prismatic',axis:[2,0,0],pivot:[0,0,0],min:0,max:50,value:20,...extra});
+const equipment=(joints=[joint()])=>validateEquipment({category:'tool',joints});
+
+test('attach, reparent and detach preserve world placement; snap aligns to flange',()=>{
+ const a=asset(),model={...GENERIC,baseMatrix:matrixFromPose({x:1000,y:200,z:100,a:32,b:8,c:0}).toArray()};
+ const flanges=new Map([['r1',forward(GENERIC.home,0,model).flange],['r2',forward([20,-60,65,10,70,12],0,model).flange]]);
+ const get=id=>flanges.get(id),world=equipmentFrame(a);
+ const attached=reparentEquipment(a,'r1',get);
+ nearMatrix(equipmentFrame(attached,get('r1')),world);
+ const switched=reparentEquipment(attached,'r2',get);
+ nearMatrix(equipmentFrame(switched,get('r2')),world);
+ const detached=reparentEquipment(switched,null,get);
+ nearMatrix(equipmentFrame(detached),world);
+ assert.equal(detached.attachment,undefined);
+ const snapped=reparentEquipment(a,'r2',get,{snap:true});
+ nearMatrix(equipmentFrame(snapped,get('r2')),get('r2'));
+ assert.deepEqual(snapped.position,[0,0,0]);
+ assert.throws(()=>reparentEquipment(a,'missing',get),/flange is unavailable/);
+});
+test('component articulation is absolute, unit-normalized, and restores imported transforms',()=>{
+ const a={...asset(),position:[0,0,0],rotation:[0,0,0],equipment:equipment()};
+ const wrapper=new Group(),root=new Group(),jaw=new Mesh(new BoxGeometry(10,10,10),new MeshBasicMaterial());
+ wrapper.matrixAutoUpdate=false;wrapper.add(root);root.add(jaw);
+ jaw.position.x=30;jaw.updateMatrix();
+ const original=jaw.matrix.clone();
+ const frame=matrixFromPose({x:100,y:200,z:300,a:90,b:0,c:0});
+ wrapper.matrix.copy(frame).scale(new Vector3(.001,.001,.001));
+ const entry={asset:a,wrapper,nodes:[{path:'0',object:root,original:root.matrix.clone()},{path:'0/0',object:jaw,original}]};
+ const pos=()=>new Vector3().setFromMatrixPosition(jaw.matrixWorld);
+ const expected=(x,y=0)=>new Vector3(x,y,0).applyMatrix4(frame);
+ assert.deepEqual(applyEquipmentJoints(entry,frame),[]);
+ assert.ok(pos().distanceTo(expected(.05))<1e-9);
+ applyEquipmentJoints(entry,frame);assert.ok(pos().distanceTo(expected(.05))<1e-9);
+ a.equipment=equipment([joint({type:'revolute',axis:[0,0,1],pivot:[10,0,0],min:0,max:180,value:90})]);
+ applyEquipmentJoints(entry,frame);assert.ok(pos().distanceTo(expected(.01,.02))<1e-9);
+ delete a.equipment;
+ applyEquipmentJoints(entry,frame);assert.ok(pos().distanceTo(expected(.03))<1e-9);
+ assert.deepEqual(jaw.matrix.elements,original.elements);
+ a.equipment=equipment([joint({path:'0/99'})]);
+ assert.deepEqual(applyEquipmentJoints(entry,frame),['0/99']);
+});
+test('equipment validation blocks nested bindings, invalid limits and dangling robot ownership',()=>{
+ assert.deepEqual(equipment().joints[0].axis,[1,0,0]);
+ assert.throws(()=>equipment([joint(),joint({id:'other',name:'other',path:'0/0/1'})]),/non-nested/);
+ assert.throws(()=>equipment([joint({axis:[0,0,0]})]),/nonzero/);
+ assert.throws(()=>equipment([joint({value:100})]),/within limits/);
+ assert.throws(()=>equipment([joint({min:1})]),/contain zero/);
+ const p=upgradeStudyPaths(createKukaStudy()),a={...asset(),attachment:{robotId:p.mechanismId},equipment:equipment()};
+ p.geometry=[a];assert.deepEqual(validateProject(p).geometry[0].attachment,a.attachment);
+ const copy=duplicateStudy(p,'Copy');
+ assert.notEqual(copy.geometry[0].id,a.id);
+ assert.equal(copy.geometry[0].attachment.robotId,copy.mechanismId);
+ assert.notEqual(copy.mechanismId,p.mechanismId);
+ assert.throws(()=>validateEquipmentAssets([{...a,attachment:{robotId:'missing'}}],p),/missing robot/);
+ assert.throws(()=>validateEquipmentAssets([a],{...p,robot:{...p.robot,assetId:a.id}}),/Robot-bound/);
+});
+
+test('tool meshes follow active flange during sampled collision checks and remain selectable as assets',()=>{
+ const model={...GENERIC,baseMatrix:matrixFromPose({x:300,y:200,z:0,a:15,b:0,c:0}).toArray()};
+ const p=createDemo();p.version=2;p.robot=model;
+ const q=[-30,-70,80,0,80,0],mid=[0,-70,80,0,80,0],end=[30,-70,80,0,80,0];
+ p.startJoints=q;p.currentJoints=q;p.targets=[{id:'move',name:'Move',motion:'PTP',speed:30,joints:end}];
+ const root=new Group(),links=[],fk=forward(q,0,model);
+ for(let i=0;i<=model.joints.length;i++){
+  const link=new Group();link.matrixAutoUpdate=false;
+  link.matrix.copy(i?fk.frames[i-1].matrix:new Matrix4().fromArray(model.baseMatrix));
+  link.add(new Mesh(new BoxGeometry(.001,.001,.001),new MeshBasicMaterial()));root.add(link);links.push(link);
+ }
+ const tool={...asset(),attachment:{robotId:'r'},position:[0,0,350],rotation:[0,0,0],equipment:equipment([])};
+ const toolWrapper=new Group();toolWrapper.matrixAutoUpdate=false;toolWrapper.matrix.copy(equipmentFrame(tool,fk.flange));
+ const toolMesh=new Mesh(new BoxGeometry(.04,.04,.04),new MeshBasicMaterial());toolWrapper.add(toolMesh);root.add(toolWrapper);
+ const fixture={...asset('fixture'),name:'Fixture'};
+ const fixtureWrapper=new Group();fixtureWrapper.matrixAutoUpdate=false;fixtureWrapper.matrix.copy(equipmentFrame(tool,forward(mid,0,model).flange));
+ const fixtureMesh=new Mesh(new BoxGeometry(.04,.04,.04),new MeshBasicMaterial());fixtureWrapper.add(fixtureMesh);root.add(fixtureWrapper);
+ const viewport={scene:root,libraryRobots:new Map([['r',{links}]]),assets:new Map([[tool.id,{nodes:[{path:'0/0',name:'Tool',object:toolMesh}]}],[fixture.id,{nodes:[{path:'0/0',name:'Fixture',object:fixtureMesh}]}]])};
+ const study={libraryRobots:[{id:'r',name:'Robot',currentJoints:q}],geometry:[tool,fixture]};
+ const captured=captureCollisionScene(viewport,study,'r',new Map([['r',model]]));
+ const index=captured.bodies.findIndex(body=>body.ownerId==='tool');
+ assert.ok(index>=0);assert.equal(captured.bodies[index].dynamic,true);
+ nearMatrix(worldBodyMatrices(captured,mid)[index],equipmentFrame(tool,forward(mid,0,model).flange));
+ const set={id:'s',name:'Tool check',enabled:true,ignoreAdjacent:true,clearanceMm:0,groupA:[{kind:'asset',id:'tool'}],groupB:[{kind:'asset',id:'fixture'}]};
+ const prepared=prepareCollisionScene(captured,[set]);
+ assert.equal(evaluateCollisionPose(prepared,q).status,'clear');
+ assert.equal(evaluateCollisionPose(prepared,end).status,'clear');
+ assert.equal(scanCollisionPath(captured,[set],compileProgram(p)).status,'overlap');
+ const whole={...set,groupA:[{kind:'robot',id:'r'}]};
+ assert.ok(prepareCollisionScene(captured,[whole]).sets[0].pairs.some(pair=>pair.includes(index)));
+ const self={...set,groupA:[{kind:'robot',id:'r'}],groupB:[{kind:'robot',id:'r'}]};
+ const flangeLink=captured.bodies.findIndex(body=>body.kind==='robot'&&body.link===6);
+ assert.ok(!prepareCollisionScene(captured,[self]).sets[0].pairs.some(pair=>pair.includes(index)&&pair.includes(flangeLink)));
+});

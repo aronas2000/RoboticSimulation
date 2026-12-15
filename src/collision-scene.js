@@ -9,6 +9,7 @@ export function captureCollisionScene(viewport,study,activeId,models){
  if(!viewport)throw Error('The Graphic Viewer is unavailable; mesh coverage cannot be checked.');
  viewport.scene.updateMatrixWorld(true);
  const robots=[...(study.mechanismId?[{...study,id:study.mechanismId,name:study.robot.name}]:[]),...(study.libraryRobots??[])];
+ const inverseLinks=new Map();
  function warn(owner,message){scene.issues.push({...owner,message});}
  function push(mesh,owner,linkInverse){
   if(!mesh.isMesh)return;
@@ -34,6 +35,7 @@ export function captureCollisionScene(viewport,study,activeId,models){
   const fk=forward(robot.currentJoints,0,model);
   const linkMatrices=[model.baseMatrix?new Matrix4().fromArray(model.baseMatrix):new Matrix4(),...fk.frames.map(frame=>frame.matrix)];
   const inverse=linkMatrices.map(matrix=>matrix.clone().invert());
+  inverseLinks.set(robot.id,inverse);
   scene.parents[robot.id]=[null,...model.joints.map((joint,i)=>(joint.parent??i-1)+1)];
   const owner=link=>({kind:'robot',ownerId:robot.id,link,label:robot.name+' / '+(link===0?'Base':model.joints[link-1]?.name??'Link '+link)});
   const capture=(object,link)=>{
@@ -68,8 +70,16 @@ export function captureCollisionScene(viewport,study,activeId,models){
  for(const asset of study.geometry??[]){
   if(study.robot?.assetId===asset.id)continue;
   const entry=viewport.assets.get(asset.id),owner={kind:'asset',ownerId:asset.id,label:asset.name};
+  const parent=asset.attachment?.robotId,model=parent&&models.get(parent);
+  if(parent){owner.robotId=parent;owner.link=model?(model.flangeParent??model.joints.length-1)+1:undefined;}
+  if(parent&&!model){warn(owner,'Attached robot model unavailable: '+asset.name+'.');continue;}
   if(!entry){warn(owner,'Imported geometry unavailable: '+asset.name+'.');continue;}
-  for(const node of entry.nodes)push(node.object,{...owner,path:node.path,label:asset.name+' / '+node.name},null);
+  if(entry.equipmentMissing?.length)warn(owner,'Missing equipment component bindings: '+entry.equipmentMissing.join(', ')+'.');
+  const inverse=parent===activeId?inverseLinks.get(parent)?.[owner.link]:null;
+  if(parent===activeId&&!inverse){warn(owner,'Attached robot link unavailable: '+asset.name+'.');continue;}
+  const count=scene.bodies.length;
+  for(const node of entry.nodes)push(node.object,{...owner,path:node.path,label:asset.name+' / '+node.name},inverse);
+  if(scene.bodies.length===count)warn(owner,'No supported collision mesh: '+asset.name+'.');
  }
  return scene;
 }
