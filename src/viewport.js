@@ -6,6 +6,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { parseGLB, fromBase64, listNodes } from './geometry.js';
 import { libraryRobotModel, robotResource } from './library.js';
 import { pointOnMesh } from './picking.js';
+import { worldBodyMatrices } from './collision.js';
 import { baseWorldMatrix, frameOptions, locationAssignment, toolArgument } from './frames.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
@@ -115,6 +116,8 @@ export class Viewport {
     this.scene.add(this.path);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
+    this.collisionHighlights=new THREE.Group();
+    this.scene.add(this.collisionHighlights);
     this.baseFrames=new THREE.Group();
     this.baseFrames.visible=false;
     this.scene.add(this.baseFrames);
@@ -471,6 +474,29 @@ export class Viewport {
       marker.renderOrder = 2;
       this.markers.add(marker);
     });
+  }
+
+  showCollisionWitness(scene,joints,witnesses=[]){
+    this.clearGroup(this.collisionHighlights);
+    if(!scene||!witnesses.length)return;
+    const matrices=worldBodyMatrices(scene,joints);
+    const seen=new Set();
+    for(const {a,b,overlap} of witnesses){
+      for(const index of [a,b]){
+        if(seen.has(index)||!scene.bodies[index])continue;
+        seen.add(index);
+        const body=scene.bodies[index];
+        const size=new THREE.Vector3(...body.max).sub(new THREE.Vector3(...body.min));
+        const center=new THREE.Vector3(...body.max).add(new THREE.Vector3(...body.min)).multiplyScalar(.5);
+        const geometry=new THREE.BoxGeometry(...size.toArray());
+        const edges=new THREE.EdgesGeometry(geometry);geometry.dispose();
+        const lines=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:overlap?'#ff5865':'#f6c453',depthTest:false,transparent:true,opacity:.95}));
+        lines.matrixAutoUpdate=false;
+        lines.matrix.copy(matrices[index]).multiply(new THREE.Matrix4().makeTranslation(...center.toArray()));
+        lines.matrixWorldNeedsUpdate=true;lines.renderOrder=5;lines.raycast=()=>{};
+        this.collisionHighlights.add(lines);
+      }
+    }
   }
 
   canFitSelection(target) {
