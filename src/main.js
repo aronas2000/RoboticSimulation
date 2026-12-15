@@ -230,6 +230,14 @@ function canMonitorCollision(){
 }
 function checkSimulationCollision(){
   if(!$('simulation-pause-collision').checked)return false;
+  const scan=collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result:null;
+  // Guard the entire active modeled path before moving. A collision at
+  // any point or unresolved coverage must not be skipped by playback.
+  if(!scan||scan.mode!=='continuous'||!scan.complete||scan.status==='overlap'){
+    playing=false;persist();renderTransport();
+    toast(scan?.status==='overlap'?'Playback guarded: continuous scan found mesh contact. Inspect the collision or disable the guard.':'Playback guarded: run Check continuous path and resolve incomplete coverage first.',true);
+    return true;
+  }
   const result=canMonitorCollision()?currentCollisionCheck():null;
   if(result?.status==='overlap'||!result?.complete){
     playing=false;
@@ -636,7 +644,7 @@ function olpContextNotes(){
   const currentCollision=collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result:null;
   return [
     {severity:'warning',code:'kinematic-review',message:verification?'Sampled path verification: '+verificationLabels[verification.status]+'. Review every warning.':'Sampled Path Verification has not been run for these inputs.'},
-    {severity:'warning',code:'collision-review',message:currentCollision?'Sampled mesh collision: '+collisionLabels[currentCollision.status]+(currentCollision.complete?'':' (partial coverage)')+'. Surface checks at sampled poses only; not solid containment, continuous motion or safety validation.':'No current collision scan. Verify clearance for the actual controller trajectory.'}
+    {severity:'warning',code:'collision-review',message:currentCollision?'Continuous modeled-path collision: '+collisionLabels[currentCollision.status]+(currentCollision.complete?'':' (partial coverage)')+'. Surface contact and conservative interval bounds on the Taelox modeled interpolation; not solid containment, OEM controller trajectory or safety validation.':'No current collision scan. Verify clearance for the actual controller trajectory.'}
   ];
 }
 function renderOlpSource(){
@@ -2294,11 +2302,11 @@ function invalidateCollisionContext(){
   }
 }
 function collisionSummary(){
-  if(collisionJob)return 'Collision check running…';
+  if(collisionJob)return 'Continuous collision and swept-volume analysis running…';
   if(!enabledCollisionSets().length)return 'Collision checks not configured or enabled.';
   if(!collisionResult)return collisionMessage||'Collision sets enabled · Path not checked.';
   const r=collisionResult.result;
-  return 'Collision: '+collisionLabels[r.status]+' · '+r.samples+' sampled poses'+(r.complete?'':' · coverage incomplete');
+  return 'Continuous collision: '+collisionLabels[r.status]+' · '+r.intervals+' adaptive intervals · '+r.samples+' evaluated poses'+(r.complete?'':' · coverage incomplete');
 }
 function updateCollisionCommands(){
   const hasSets=enabledCollisionSets().length>0;
@@ -2327,11 +2335,13 @@ function renderCollisionPanel(){
     const target=activePath.targets.find(t=>t.id===row.id);
     const label=row.id?(target?.name??row.label):'Program start';
     const witness=set.witness,closest=witness?.closest;
+    const interval=witness?.interval?'<small>Interval '+(witness.interval[0]*100).toFixed(3)+'–'+(witness.interval[1]*100).toFixed(3)+'%</small>':'';
+    const sweep=row.sweep?.boxes?.length?'<button type="button" class="button" data-collision-sweep="'+index+'">Show envelope</button><small>'+row.sweep.boxes.length+' moving mesh bounds'+(row.sweep.complete?'':' · partial preview')+'</small>':'';
     const pair=closest?scene.bodies[closest.a]?.label+' ↔ '+scene.bodies[closest.b]?.label:'No eligible geometry';
     return '<tr><td>'+escape(label)+'</td><td>'+escape(set.name)+'</td><td>'+collisionBadge(set.status)+(!set.complete?' <small>Partial coverage</small>':'')+'</td>'+
       '<td>'+(set.minClearanceMm===null?'—':(!set.complete?'Partial: ':set.minClearanceExact?'':'≥ ')+set.minClearanceMm.toFixed(2)+' mm')+'<small>'+escape(pair)+'</small>'+
       (set.issues.length?'<small>'+escape(set.issues.join(' '))+'</small>':'')+'</td><td>'+
-      (witness&&closest?'<button type="button" class="button" data-collision-row="'+index+'" data-collision-set="'+escape(set.id)+'">Inspect '+Math.round(witness.fraction*100)+'%</button>':'')+'</td></tr>';
+      (witness&&closest?'<button type="button" class="button" data-collision-row="'+index+'" data-collision-set="'+escape(set.id)+'">Inspect '+(witness.fraction*100).toFixed(3)+'%</button>':'')+interval+sweep+'</td></tr>';
   }).join('')||'<tr><td colspan="5" class="empty-hint">No matching collision findings.</td></tr>';
 }
 function showCollisionPanel(){
@@ -2413,8 +2423,22 @@ $('clear-collision-results').onclick=()=>{
 };
 $('open-collision-results').onclick=showCollisionPanel;
 $('collision-details').onclick=event=>{
+  if(!collisionResult||collisionResult.fingerprint!==collisionFingerprint())return;
+  const sweepButton=event.target.closest('[data-collision-sweep]');
+  if(sweepButton){
+    const row=collisionResult.result.rows[Number(sweepButton.dataset.collisionSweep)];
+    if(!row?.sweep?.boxes?.length)return;
+    stop();$('collision-live').checked=false;
+    if(row.id)selectTarget(row.id,false);
+    collisionWitness={fingerprint:collisionResult.fingerprint};
+    viewport?.showCollisionWitness(null,null);
+    viewport?.showSweptEnvelope(row.sweep);
+    $('collision-pose-status').textContent='Swept envelope · '+row.sweep.boxes.length+' moving mesh bounds'+(row.sweep.complete?'':' · partial preview')+' · conservative WORLD AABBs for the entire inbound move, not an exact swept solid.';
+    $('collision-pose-status').dataset.collision=row.status;
+    return;
+  }
   const button=event.target.closest('[data-collision-row]');
-  if(!button||!collisionResult||collisionResult.fingerprint!==collisionFingerprint())return;
+  if(!button)return;
   const row=collisionResult.result.rows[Number(button.dataset.collisionRow)];
   const set=row?.sets.find(set=>set.id===button.dataset.collisionSet),witness=set?.witness;
   if(!witness?.closest)return;
@@ -2426,7 +2450,9 @@ $('collision-details').onclick=event=>{
   setJoints(witness.joints);
   collisionWitness={fingerprint:collisionResult.fingerprint};
   viewport?.showCollisionWitness(collisionResult.scene,witness.joints,[witness.closest]);
-  $('collision-pose-status').textContent='Inspection pose · '+set.name+' · '+Math.round(witness.fraction*100)+'% of inbound move. Witness triangles (when available) and bounds highlighted; no physical motion commanded.';
+  if($('collision-show-envelope').checked)viewport?.showSweptEnvelope(row.sweep);
+  const interval=witness.interval?' · interval '+(witness.interval[0]*100).toFixed(3)+'–'+(witness.interval[1]*100).toFixed(3)+'%':'';
+  $('collision-pose-status').textContent='Inspection pose · '+set.name+' · '+(witness.fraction*100).toFixed(3)+'% of inbound move'+interval+'. '+(witness.status==='incomplete'?'Unresolved interval; no contact is claimed. ':'')+'Witness triangles (when available) and bounds highlighted; no physical motion commanded.';
   $('collision-pose-status').dataset.collision=set.status;
 };
 

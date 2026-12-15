@@ -14,6 +14,10 @@ The delivery plan is the active sequence for Taelox. It uses Process Simulate as
 - Global Libraries ships one built-in, versioned KR 60 HA definition. Multiple instances can share geometry and preserve independent placements, poses, tools, and paths in a Study. This first slice uses a bundled catalog; account-owned resource authoring and management remain future work.
 - The workspace includes Objects, Operations, Properties, a 3D viewport, Kinematics Editor, Robot Center, and Path Editor. It supports JT/GLB/STL import, joint and Cartesian jogging, motion teaching, PTP and sampled LIN playback, and draft six-axis KUKA KRL output.
 
+## Continuous collision milestone
+
+The current GitHub source includes continuous interval checks and conservative swept-volume envelopes. See [continuous collision analysis](CONTINUOUS_COLLISION.md) for the coverage contract, limits, acceptance tests and deployment handoff. The historical Sites baseline above does not establish that these newer GitHub changes are deployed.
+
 ## Architecture
 
 | Area | Entry points |
@@ -24,6 +28,7 @@ The delivery plan is the active sequence for Taelox. It uses Process Simulate as
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Continuous collision and swept envelopes | `src/collision.js`, `src/mesh-bvh.js`, `src/swept-volume.js`, `src/continuous-collision.js`, `src/collision-worker.js` |
 | Tests and CI | `test/`, `.github/workflows/ci.yml` |
 
 JT decoding runs in a browser worker. Saved imported display geometry can be uploaded separately to authenticated private storage. JT support is experimental, especially for external references and B-Rep-only inputs. Review mechanism link bindings, reference poses, and flange transforms. Treat KRL output as a draft until a target controller profile and reference cases are verified.

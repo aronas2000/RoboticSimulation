@@ -541,6 +541,19 @@ export class Viewport {
     }
   }
 
+  showSweptEnvelope(sweep){
+    if(!sweep?.boxes?.length)return;
+    for(const box of sweep.boxes){
+      const min=new THREE.Vector3(...box.min),max=new THREE.Vector3(...box.max);
+      const size=max.clone().sub(min),center=min.clone().add(max).multiplyScalar(.5);
+      const geometry=new THREE.BoxGeometry(...size.toArray());
+      const edges=new THREE.EdgesGeometry(geometry);geometry.dispose();
+      const outline=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:'#39bcd3',depthTest:false,transparent:true,opacity:.62}));
+      outline.position.copy(center);outline.renderOrder=4;outline.raycast=()=>{};
+      this.collisionHighlights.add(outline);
+    }
+  }
+
   canFitSelection(target) {
     const object = this.objectForPick(target);
     return Boolean(object && visibleInScene(object));
