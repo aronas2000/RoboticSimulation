@@ -37,6 +37,9 @@ export class StudyStore {
  async archiveResource(id,archived){
   await this.request(`/library/${id}`,{method:'PATCH',body:JSON.stringify({archived})});
  }
+ async resourceReferences(id){
+  return (await (await this.request(`/library/${id}/references`)).json()).studies;
+ }
  async deleteResource(id){
   await this.request(`/library/${id}`,{method:'DELETE'});
  }

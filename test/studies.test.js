@@ -181,15 +181,25 @@ test('private robot versions survive publication, archive, deletion, and indepen
  assert.equal((await request(path,'DELETE',undefined,'owner-b')).status,404);
  assert.equal((await request(path,'DELETE',undefined,null)).status,401);
  assert.equal((await request('/library/kuka-kr60-ha','DELETE')).status,404);
+ assert.equal((await request(path+'/references','GET',undefined,'owner-b')).status,404);
+ const blocked=await request(path,'DELETE');
+ assert.equal(blocked.status,409);
+ assert.deepEqual(blocked.body.studies.map(row=>row.name),['Weld cell 1','Weld cell 2']);
+ assert.match(blocked.body.error,/Weld cell 1.*Weld cell 2/);
+ assert.deepEqual((await request(onePath)).body.document.libraryRobots,[updated,b]);
+ assert.deepEqual((await request(twoPath)).body.document.libraryRobots,[c]);
+ assert.equal((await request(onePath,'PUT',{document:{...document,libraryRobots:[]},baseRevision:2})).status,200);
+ assert.equal((await request(twoPath,'PUT',{document:{...(await request(twoPath)).body.document,libraryRobots:[]},baseRevision:1})).status,200);
+ assert.deepEqual((await request(path+'/references')).body.studies.map(row=>row.name),['Weld cell 1']);
+ assert.equal((await request(path,'DELETE')).status,409);
+ assert.equal((await request(onePath+'/draft?session=editor','DELETE')).status,200);
+ assert.deepEqual((await request(path+'/references')).body.studies,[]);
  assert.equal((await request(path,'DELETE')).status,200);
  assert.deepEqual((await request('/library')).body.resources,[]);
  assert.equal((await request(path,'PATCH',{archived:false})).status,404);
  assert.equal((await request(path+'/versions','POST',{...writeVersion,baseVersion:2})).status,404);
  assert.deepEqual((await request(path+'/1')).body.resource,v1);
  assert.deepEqual((await request(path+'/2')).body.resource,v2);
- assert.deepEqual((await request(onePath)).body.document.libraryRobots,[updated,b]);
- assert.deepEqual((await request(twoPath)).body.document.libraryRobots,[c]);
- assert.equal((await request(onePath,'PUT',{document,baseRevision:2})).status,200);
 });
 
 test('database Studies and geometry are scoped to authenticated visitors',async()=>{
@@ -333,8 +343,10 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
   assert.equal(result.status, 201);
   studyPaths.push([`/studies/${result.body.study.id}`, document.geometry]);
  }
- assert.equal((await request(path, 'DELETE')).status, 200);
- assert.deepEqual((await request('/library')).body.resources, []);
+ const blocked = await request(path, 'DELETE');
+ assert.equal(blocked.status, 409);
+ assert.deepEqual(blocked.body.studies.map(row => row.name), ['Workcell A', 'Workcell B']);
+ assert.equal((await request('/library')).body.resources.length, 2);
  for (const [studyPath, instances] of studyPaths) {
   assert.deepEqual((await request(studyPath)).body.document.geometry, instances);
  }

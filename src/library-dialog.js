@@ -86,14 +86,28 @@ export class LibraryDialog {
     $('new-library-subcollection').onclick = () => this.editCollection({ parentId: this.category });
     $('rename-library-collection').onclick = () => this.editCollection({ id: this.category });
     const confirm = $('delete-library-dialog');
-    $('delete-library-resource').onclick = () => {
+    $('delete-library-resource').onclick = () => this.run(async () => {
       const row = this.selected;
       if (!isPrivateResourceId(row?.id)) return;
-      $('delete-library-note').textContent = `“${row.name}” and all its versions will disappear from the catalog. Existing Studies keep their pinned versions and geometry.`;
+      const studies = await this.store.resourceReferences(row.id);
+      const blocked = studies.length > 0;
+      $('delete-library-title').textContent = blocked ? 'Resource in use' : 'Delete library resource?';
+      $('delete-library-note').textContent = blocked
+        ? `“${row.name}” can’t be deleted because it’s referenced in the following ${studies.length === 1 ? 'Study' : 'Studies'}.`
+        : `“${row.name}” and all its versions will disappear from the catalog.`;
+      const references = $('delete-library-references');
+      references.hidden = !blocked;
+      references.replaceChildren(...studies.map(study => {
+        const item = document.createElement('li');
+        item.textContent = study.name;
+        return item;
+      }));
+      $('confirm-library-deletion').hidden = blocked;
+      $('cancel-library-deletion').textContent = blocked ? 'Close' : 'Cancel';
       confirm.returnValue = '';
       confirm.showModal();
       confirm.onclose = () => {
-        if (confirm.returnValue !== 'delete') return;
+        if (blocked || confirm.returnValue !== 'delete') return;
         this.run(async () => {
           await this.store.deleteResource(row.id);
           this.rows = this.rows.filter(item => item.id !== row.id);
@@ -101,7 +115,7 @@ export class LibraryDialog {
           $('library-search').focus();
         });
       };
-    };
+    });
   }
 
   open({ target = null, manageOnly = false } = {}) {
