@@ -187,6 +187,7 @@ export class Viewport {
       if(gesture){cancel();return;}
       const mode=this.framePickMode?'select':this.navigationMode;
       const action=pointerAction(mode,this.viewerPreferences.profile,event.button,event,event.pointerType);
+      if(action==='box-select')canvas.setPointerCapture(event.pointerId);
       const modified=event.ctrlKey||event.metaKey||event.shiftKey;
       // OrbitControls reverses PAN/ROTATE for modifier keys; compensate to
       // make the declared action independent of its internal modifier mapping.
@@ -294,6 +295,13 @@ export class Viewport {
         if(x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom)targets.push(marker.userData.location);
       }
     }
+    return uniqueSelection(targets);
+  }
+
+  visibleTargets(){
+    const targets=[];
+    for(const root of this.geometryRoots())root.traverseVisible(mesh=>{if(mesh.isMesh&&this.meshDisplayed(mesh)){const target=this.targetForMesh(mesh);if(this.acceptsPick(target))targets.push(target);}});
+    if(this.markers?.visible&&!this.framePickMode&&this.acceptsPick({kind:'location'}))for(const marker of this.markers.children)if(this.meshDisplayed(marker))targets.push(marker.userData.location);
     return uniqueSelection(targets);
   }
 

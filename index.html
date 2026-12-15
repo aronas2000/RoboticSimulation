@@ -39,6 +39,16 @@
       <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3"/></symbol>
       <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-select" viewBox="0 0 24 24"><path d="m4 3 6 18 3-7 7-3z"/><path d="m13 14 5 5"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 3 7M4 4v7h7"/><circle cx="12" cy="12" r="2"/></symbol>
+      <symbol id="i-pan" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20m-13-7 3-3 3 3m-6 14 3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3"/></symbol>
+      <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></symbol>
+      <symbol id="i-perspective" viewBox="0 0 24 24"><path d="M4 5h16l-3 14H7zM12 5v14"/></symbol>
+      <symbol id="i-ortho" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M2 12s4-7 10-7 10 7 10 7a17 17 0 0 1-4 4M6 7a16 16 0 0 0-4 5s4 7 10 7c2 0 3-.5 4-1"/></symbol>
+      <symbol id="i-isolate" viewBox="0 0 24 24"><path d="M3 3h6M3 3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/><rect x="8" y="8" width="8" height="8"/></symbol>
+      <symbol id="i-clear" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
     </svg>
 
 <div id="app">
@@ -123,6 +133,7 @@
  </div><small>Workspace</small></div>
  <button id="welcome-button" class="welcome-ribbon-button">Welcome</button>
 </div>
+<div id="viewer-command-targets" hidden><button type="button" id="viewer-select">Select</button><button type="button" id="viewer-rotate">Rotate</button><button type="button" id="viewer-pan">Pan</button><button type="button" id="viewer-zoom">Zoom</button><button type="button" id="viewer-perspective">Perspective</button><button type="button" id="viewer-orthographic">Orthographic</button><button type="button" id="view-bottom">Bottom View</button><button type="button" id="view-rear">Rear View</button><button type="button" id="view-left">Left View</button><button type="button" id="view-right">Right View</button><button type="button" id="viewer-display">Display Selected</button><button type="button" id="viewer-blank">Blank Selected</button><button type="button" id="viewer-display-only">Display Only</button><button type="button" id="viewer-display-all">Display All</button><button type="button" id="viewer-toggle-display">Toggle Display</button><button type="button" id="viewer-select-all">Select All Visible</button><button type="button" id="viewer-clear-selection">Clear Selection</button><button type="button" id="viewer-settings-open">Graphic Viewer Settings</button><button type="button" id="viewer-toolbar-reset">Reset Graphic Toolbar</button></div>
 <input id="geometry-file" type="file" accept=".jt,.glb,.stl" multiple hidden>
 <main class="desktop-grid" id="desktop-grid">
  <aside id="operations-viewer" class="dock operations-dock"><div class="dock-title"><strong>Operations</strong><button type="button" class="dock-hide" id="hide-operations-panel" aria-label="Hide Operations" title="Hide Operations">×</button></div><div class="viewer-toolbar operations-toolbar" role="group" aria-label="Operations commands">
@@ -172,14 +183,23 @@
  <div id="asset-equipment-jogs"></div><button id="asset-equipment-reset" type="button" hidden>Reset joints to reference</button><small id="asset-equipment-warning" role="status"></small></div>
  </div></section></aside>
  <div id="resize-objects" class="splitter vertical" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="objects-viewer" aria-label="Resize Objects"></div>
- <section id="viewport" class="viewport" aria-label="Graphic Viewer" tabindex="0"><div class="viewport-title"><span id="active-model">KUKA KR 60 HA</span><small id="viewport-mode">Mesh geometry · WORLD</small></div><div class="viewport-tools" role="group" aria-label="Graphic Viewer controls">
- <button id="viewport-fit" type="button" aria-keyshortcuts="F" title="Fit all (F)" class="button">Fit all</button>
- <button id="viewport-fit-selection" type="button" aria-keyshortcuts="Shift+F" title="Fit selection (Shift+F)" class="button" disabled>Fit selection</button>
- <button id="focus-viewport" type="button" aria-keyshortcuts="V" title="Toggle viewport focus (V)" class="button"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Focus viewport</span></button>
- <label>View <select id="viewport-view"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label>
- <label>Pick Level <select id="pick-level"><option value="component">Component</option><option value="entity">Entity / link</option><option disabled>Surface (CAD required)</option><option disabled>Edge (CAD required)</option></select></label>
- <label class="frame-visibility"><input type="checkbox" id="show-frames" checked> Base axes</label><label>Pick Intent <select id="pick-intent" title="Snap uses nearby mesh vertices. On Edge uses the hit triangle’s nearest edge."><option value="point">Where Picked</option><option value="snap">Snap</option><option value="origin">Self-Origin</option><option value="edge">On Edge</option></select></label>
-</div><output id="pick-preview" aria-live="off" hidden></output><div class="viewport-help">Left drag: orbit · Right drag: pan · Wheel: zoom · F: fit</div><div class="axis-corner"><span class="axis-z">Z</span><span class="axis-y">Y</span><span class="axis-x">X</span></div><div id="webgl-error" hidden>WebGL is unavailable in this browser.</div><div id="import-progress" class="import-progress" hidden>Reading geometry…</div>
+ <section id="viewport" class="viewport" aria-label="Graphic Viewer" tabindex="0"><div class="viewport-title"><span id="active-model">KUKA KR 60 HA</span><small id="viewport-mode">Mesh geometry · WORLD</small></div><div id="viewer-toolbar" class="viewport-tools viewer-toolbar-floating" role="toolbar" aria-label="Graphic Viewer toolbar">
+ <span id="viewer-toolbar-handle" tabindex="0" role="button" aria-label="Move Graphic Viewer toolbar; arrow keys move it" title="Drag toolbar or use arrow keys">⠿</span>
+ <div id="viewer-nav-commands" class="viewer-command-group"></div>
+ <div id="viewer-display-commands" class="viewer-command-group"></div>
+ <label class="viewer-select-label">View <select id="viewport-view" aria-label="View direction"><option value="iso">Isometric</option><option value="top">Top</option><option value="bottom">Bottom</option><option value="front">Front</option><option value="rear">Rear</option><option value="left">Left</option><option value="right">Right</option></select></label>
+ <label class="viewer-select-label">Level <select id="pick-level" aria-label="Pick Level"><option value="component">Component</option><option value="entity">Entity / link</option><option disabled>Surface (CAD required)</option><option disabled>Edge (CAD required)</option></select></label>
+ <label class="viewer-select-label">Intent <select id="pick-intent" aria-label="Pick Intent" title="Snap chooses the closest vertex, edge midpoint or face center of the hit tessellation triangle. On Edge uses a triangle edge, not a CAD edge."><option value="snap" selected>Snap</option><option value="origin">Self-Origin</option><option value="edge">On Edge</option><option value="point">Where Picked</option></select></label>
+ <div id="viewer-selection-commands" class="viewer-command-group"></div>
+ <button id="viewer-filter-button" type="button" class="viewer-filter-button" title="Selection filters and Graphic Viewer settings">Filter 4/4</button>
+</div>
+<div id="viewer-original-controls" hidden>
+ <button id="viewport-fit" type="button">Fit all</button><button id="viewport-fit-selection" type="button" disabled>Fit selection</button>
+ <button id="focus-viewport" type="button"><span>Focus viewport</span></button><input type="checkbox" id="show-frames" checked>
+</div>
+<div id="viewer-selection-rectangle" class="viewer-selection-rectangle" hidden></div>
+<div id="viewer-status" class="viewer-status" aria-live="polite"></div>
+<output id="pick-preview" aria-live="off" hidden></output><div id="viewer-help" class="viewport-help">Left drag: select box · Middle drag: rotate · Right drag: pan · Wheel: zoom</div><div class="axis-corner"><span class="axis-z">Z</span><span class="axis-y">Y</span><span class="axis-x">X</span></div><div id="webgl-error" hidden>WebGL is unavailable in this browser.</div><div id="import-progress" class="import-progress" hidden>Reading geometry…</div>
  <section id="frame-builder" class="frame-builder" aria-label="Interactive frame construction" hidden>
  <header><strong>Construct coordinate frame</strong><button type="button" id="frame-builder-cancel" class="button" aria-label="Cancel frame construction">×</button></header>
  <form id="frame-builder-form">
@@ -483,4 +503,15 @@
 <dialog id="new-study-dialog" class="study-dialog" aria-labelledby="new-study-title"><form id="new-study-form"><div class="dialog-heading"><h2 id="new-study-title">New Study</h2></div><label class="study-field">Study name<input id="new-study-name" maxlength="64" required autocomplete="off"></label><label class="study-field">Units<select id="new-study-units" aria-label="Study units"><option value="mm">Millimeters (mm) / degrees</option></select></label><p id="new-study-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" id="cancel-new-study">Cancel</button><button id="create-study" type="submit" class="primary">Create Study</button></div></form></dialog>
 <dialog id="unsaved-dialog" class="study-dialog" aria-labelledby="unsaved-title"><form method="dialog"><div class="dialog-heading"><h2 id="unsaved-title">Save changes?</h2></div><p>Save changes to <strong id="unsaved-study-name"></strong> before continuing?</p><div class="dialog-actions"><button value="cancel">Cancel</button><button value="discard">Discard</button><button value="save" class="primary">Save</button></div></form></dialog>
 <dialog id="recovery-dialog" class="study-dialog" aria-labelledby="recovery-title"><form method="dialog"><div class="dialog-heading"><h2 id="recovery-title">Recover Study changes</h2></div><p><strong id="recovery-study-name"></strong></p><p id="recovery-details"></p><div class="dialog-actions"><button value="cancel">Cancel</button><button value="saved">Open Saved</button><button id="recover-draft" value="recover" class="primary">Recover Changes</button></div></form></dialog>
+<dialog id="viewer-settings-dialog" class="viewer-settings-dialog" aria-labelledby="viewer-settings-title">
+ <form method="dialog">
+  <header class="dialog-heading"><h2 id="viewer-settings-title">Graphic Viewer Settings</h2></header>
+  <label>Mouse navigation <select id="viewer-mouse-profile"><option value="ps">PS-style selection first</option><option value="orbit">Orbit first (previous Taelox behavior)</option></select></label>
+  <p>PS-style: left-drag selection, middle-drag rotation, Shift+middle pan, Ctrl+middle zoom; right click opens context menu, right drag pans. Orbit first: left-drag rotates; Ctrl/Shift+left-drag selects a box. Touch uses orbit and pinch.</p>
+  <fieldset><legend>Selection filters</legend><div id="viewer-filter-options"><label><input type="checkbox" value="robot"> Robots / links</label><label><input type="checkbox" value="equipment"> Modeled equipment / tooling</label><label><input type="checkbox" value="geometry"> Other imported geometry</label><label><input type="checkbox" value="location"> Taught locations</label></div><div class="property-buttons"><button id="viewer-filter-all" type="button">Select All Types</button><button id="viewer-filter-none" type="button">Select None</button></div></fieldset>
+  <div class="viewer-colors"><label>Hover preview <input type="color" id="viewer-hover-color"></label><label>Selection <input type="color" id="viewer-selection-color"></label></div>
+  <p>Settings are local to this browser. Filtering does not change object visibility or collision coverage. Snap and On Edge use tessellated triangles; exact CAD faces and edges are unavailable.</p>
+  <div class="dialog-actions"><button id="viewer-settings-reset" type="button">Restore defaults</button><button value="close" class="primary">Done</button></div>
+ </form>
+</dialog>
 <script type="module" src="/src/main.js"></script></body></html>
