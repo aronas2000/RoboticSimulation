@@ -26,11 +26,38 @@ function loadRobotMeshes(directory) {
   return robotMeshes.get(directory);
 }
 
+function visibleInScene(object) {
+  for (let node = object; node; node = node.parent) {
+    if (!node.visible) return false;
+  }
+  return true;
+}
+
+function scenePick(hits, pickLevel) {
+  for (const { object } of hits) {
+    if (!object.isMesh || !visibleInScene(object)) continue;
+    let link;
+    for (let node = object; node; node = node.parent) {
+      const { libraryRobotId, robotLink, assetId, assetPath, localRobotId } = node.userData;
+      link ??= robotLink;
+      if (libraryRobotId) {
+        return { kind: 'robot', id: libraryRobotId, link: pickLevel === 'link' ? link : undefined };
+      }
+      if (assetId) return { kind: 'asset', id: assetId, path: assetPath ?? '' };
+      if (localRobotId) return { kind: 'robot', id: localRobotId };
+    }
+  }
+  return null;
+}
+
 export class Viewport {
-  constructor(element, onSelect) {
+  constructor(element, onPick) {
     this.element = element;
-    this.model=GENERIC;this.assets=new Map();this.linkGroups=[];this.onObjectSelect=()=>{};
-    this.onSelect = onSelect;
+    this.model=GENERIC;this.assets=new Map();this.linkGroups=[];
+    this.onPick = onPick;
+    this.pickLevel = 'component';
+    this.pickRay = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#0d1117');
     this.scene.fog = new THREE.Fog('#0d1117', 6, 13);
@@ -79,7 +106,6 @@ export class Viewport {
     this.library = new THREE.Group();
     this.libraryRobots = new Map();
     this.robotGraphicsVisible = true;
-    this.onRobotSelect = () => {};
     this.scene.add(this.library);
     this.station = new THREE.Group();
     this.scene.add(this.station);
@@ -100,29 +126,49 @@ export class Viewport {
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(element);
     this.resize();
+    const canvas = this.renderer.domElement;
     let pointerStart;
-    this.renderer.domElement.addEventListener('pointerdown', e => { pointerStart = [e.clientX, e.clientY]; });
-    this.renderer.domElement.addEventListener('pointerup', e => {
-      if (!pointerStart || Math.hypot(e.clientX - pointerStart[0], e.clientY - pointerStart[1]) > 4) return;
-      const box = this.renderer.domElement.getBoundingClientRect();
-      const pointer = new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, -(e.clientY - box.top) / box.height * 2 + 1);
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(pointer, this.camera);
-      const hit = ray.intersectObjects(this.markers.children)[0];
-      if (hit) this.onSelect(hit.object.userData.targetId);
-      else {
-        const assets = [...this.assets.values()].filter(entry => entry.asset.visible).map(entry => entry.wrapper);
-        const robots = this.library.visible ? this.library.children.filter(group => group.visible) : [];
-        const hit = ray.intersectObjects([...assets, ...robots], true).find(entry => entry.object.isMesh && entry.object.visible);
-        if (hit) {
-          let node = hit.object;
-          while (node && !node.userData.assetPath && !node.userData.libraryRobotId) node = node.parent;
-          if (node?.userData.libraryRobotId) this.onRobotSelect(node.userData.libraryRobotId);
-          else if (node) this.onObjectSelect(node.userData.assetId, node.userData.assetPath);
-        }
+    canvas.addEventListener('pointerdown', event => {
+      pointerStart = event.button === 0 ? [event.clientX, event.clientY] : null;
+      this.setHighlight('hover', null);
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (event.buttons) {
+        if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) > 4) pointerStart = null;
+        return;
       }
+      this.setHighlight('hover', this.objectForPick(this.pickAt(event)));
+    });
+    canvas.addEventListener('pointerleave', () => this.setHighlight('hover', null));
+    canvas.addEventListener('pointercancel', () => {
+      pointerStart = null;
+      this.setHighlight('hover', null);
+    });
+    canvas.addEventListener('pointerup', event => {
+      const start = pointerStart;
+      pointerStart = null;
+      if (!start || event.button !== 0 || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
+      this.onPick(this.pickAt(event, true));
     });
   }
+
+  pickAt(event, includeLocations = false) {
+    const box = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
+    this.scene.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    this.pickRay.setFromCamera(this.pointer, this.camera);
+    if (includeLocations && this.markers.visible) {
+      const marker = this.pickRay.intersectObjects(this.markers.children).find(hit => hit.object.visible);
+      if (marker) return { kind: 'location', id: marker.object.userData.targetId };
+    }
+    const roots = [
+      ...[...this.assets.values()].filter(entry => entry.wrapper.visible).map(entry => entry.wrapper),
+      ...[this.library, this.robot].filter(root => root.visible),
+    ];
+    return scenePick(this.pickRay.intersectObjects(roots, true), this.pickLevel);
+  }
+
 
   mesh(geometry, mat, parent = this.robot) {
     const mesh = new THREE.Mesh(geometry, mat);
@@ -207,6 +253,7 @@ export class Viewport {
     this.fingers.forEach(finger => { finger.position.z = Math.max(0, length - 0.02); });
     this.tool.visible = length > 0;
     if (showTCP) this.updateTCP(fk, joints.length > 0);
+    this.refreshHighlights();
   }
 
   updateTCP(fk, visible) {
@@ -228,6 +275,7 @@ export class Viewport {
     return meshes.map((geometry, index) => {
       const link = new THREE.Group();
       link.matrixAutoUpdate = false;
+      link.userData.robotLink = index;
       parent.add(link);
       this.mesh(geometry, index ? this.orange : this.dark, link);
       return link;
@@ -255,13 +303,13 @@ export class Viewport {
     entry.root.visible = instance.visible;
     this.poseRobotLinks(entry.links, fk, model);
     if (showTCP) this.updateTCP(fk, instance.visible);
-    this.selection?.update();
+    this.refreshHighlights();
   }
 
   removeLibraryRobot(id) {
     const entry = this.libraryRobots.get(id);
     if (!entry) return;
-    if (this.selection?.object === entry.root) this.highlight(null);
+    this.clearHighlightsUnder(entry.root);
     this.library.remove(entry.root);
     this.libraryRobots.delete(id);
   }
@@ -270,7 +318,7 @@ export class Viewport {
     this.robotGraphicsVisible = visible;
     this.library.visible = visible;
     this.robot.visible = visible && (this.model.id === GENERIC.id || this.model.visual === 'kuka-kr60-ha');
-    if (this.selection?.object.userData.libraryRobotId) this.selection.visible = visible && this.selection.object.visible;
+    this.refreshHighlights();
   }
 
   clearGroup(group) {
@@ -316,7 +364,9 @@ export class Viewport {
     this.controls.update();
   }
 
-  async setModel(model) {
+  async setModel(model, instanceId) {
+    this.clearHighlightsUnder(this.robot);
+    this.robot.userData.localRobotId=instanceId;
     this.model=model;
     for(const child of [...this.robot.children])if(child!==this.tool){
       if (!this.linkGroups.includes(child)) child.traverse(o=>o.geometry?.dispose());
@@ -356,13 +406,14 @@ export class Viewport {
     entry.nodes.forEach(n=>{n.object.visible=!asset.hiddenNodes.includes(n.path);});
     wrapper.updateMatrixWorld(true);
     if(this.lastJoints?.length===this.model.joints.length)this.applyBindings(forward(this.lastJoints,this.lastToolLength,this.model));
+    this.refreshHighlights();
   }
 
   removeAsset(id) {
     const entry=this.assets.get(id);if(!entry)return;
+    this.clearHighlightsUnder(entry.wrapper);
     entry.wrapper.traverse(o=>{o.geometry?.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose();});
     this.scene.remove(entry.wrapper);this.assets.delete(id);
-    if(this.selection){this.scene.remove(this.selection);this.selection=null;}
   }
 
   resetAssetPose(id) {
@@ -395,22 +446,57 @@ export class Viewport {
       node.matrix.copy(node.parent.matrixWorld.clone().invert().multiply(wanted));
       node.updateMatrixWorld(true);
     }
-    this.selection?.update();
   }
 
-  selectObject(id,path) {
-    const entry=this.assets.get(id);const object=path?entry?.nodes.find(n=>n.path===path)?.object:entry?.wrapper;
-    this.highlight(object);
+  objectForPick(target) {
+    if (target?.kind === 'asset') {
+      const entry = this.assets.get(target.id);
+      return target.path ? entry?.nodes.find(node => node.path === target.path)?.object : entry?.wrapper;
+    }
+    if (target?.kind !== 'robot') return null;
+    if (target.id === this.robot.userData.localRobotId) return this.robot;
+    const entry = this.libraryRobots.get(target.id);
+    return target.link === undefined ? entry?.root : entry?.links[target.link];
   }
 
-  selectLibraryRobot(id) {
-    this.highlight(this.libraryRobots.get(id)?.root);
-    if (this.selection) this.selection.visible = this.library.visible && this.selection.object.visible;
+  select(target) {
+    this.setHighlight('hover', null);
+    this.setHighlight('selection', this.objectForPick(target));
   }
 
-  highlight(object) {
-    if(this.selection){this.scene.remove(this.selection);this.selection.geometry.dispose();this.selection.material.dispose();this.selection=null;}
-    if(object){this.selection=new THREE.BoxHelper(object,'#eca630');this.scene.add(this.selection);}
+  setHighlight(kind, object) {
+    const previous = this[kind];
+    if (previous?.object === object) return;
+    if (previous) {
+      this.scene.remove(previous);
+      previous.geometry.dispose();
+      previous.material.dispose();
+    }
+    this[kind] = object ? new THREE.BoxHelper(object, kind === 'hover' ? '#00d8ff' : '#ff5500') : null;
+    if (this[kind]) {
+      this[kind].raycast = () => {};
+      this.scene.add(this[kind]);
+      this.refreshHighlights();
+    }
+  }
+
+  clearHighlightsUnder(root) {
+    for (const kind of ['selection', 'hover']) {
+      for (let node = this[kind]?.object; node; node = node.parent) {
+        if (node !== root) continue;
+        this.setHighlight(kind, null);
+        break;
+      }
+    }
+  }
+
+  refreshHighlights() {
+    for (const highlight of [this.selection, this.hover]) {
+      if (!highlight) continue;
+      highlight.visible = visibleInScene(highlight.object) &&
+        (highlight !== this.hover || highlight.object !== this.selection?.object);
+      if (highlight.visible) highlight.update();
+    }
   }
 
   resize() {
