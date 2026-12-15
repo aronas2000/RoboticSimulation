@@ -123,7 +123,7 @@ export class PlacementGizmo{
   if(normal.lengthSq()<1e-10){this.callbacks.message('Choose a view where this handle is not edge-on.');return true;}
   const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin),point=ray.intersectPlane(plane,new THREE.Vector3());
   if(!point){this.callbacks.message('Choose a view where this handle is not edge-on.');return true;}
-  this.drag={pointerId:event.pointerId,kind,axis,plane,point,origin,start};
+  this.drag={pointerId:event.pointerId,kind,axis,plane,point,origin,start};this.callbacks.begin();
   this.viewport.controls.enabled=false;
   try{this.canvas.setPointerCapture(event.pointerId);}catch{this.cancelDrag();}
   return true;
@@ -143,16 +143,16 @@ export class PlacementGizmo{
    const u=d.axis,v=d.plane.normal.clone().cross(u).normalize(),diff=point.sub(d.point);
    next=translatePivot(translatePivot(d.start,u,snapAmount(diff.dot(u)*1000,settings.linearStep,settings.snap)),v,snapAmount(diff.dot(v)*1000,settings.linearStep,settings.snap));
   }
-  this.callbacks.preview(next);return true;
+  this.callbacks.preview(next,d.start);return true;
  }
  up(event){
   if(this.drag?.pointerId!==event.pointerId)return false;
-  event.preventDefault();event.stopImmediatePropagation();this.release();return true;
+  event.preventDefault();event.stopImmediatePropagation();this.release();this.callbacks.end();return true;
  }
  release(){
   const drag=this.drag;this.drag=null;this.viewport.controls.enabled=true;
   if(drag&&this.canvas.hasPointerCapture(drag.pointerId))try{this.canvas.releasePointerCapture(drag.pointerId);}catch{}
  }
- cancelDrag(){if(this.drag){const start=this.drag.start;this.release();this.callbacks.preview(start);}}
+ cancelDrag(){if(this.drag){const start=this.drag.start;this.release();this.callbacks.preview(start,start);this.callbacks.end();}}
  hide(){this.release();this.root.visible=false;this.clearPreview();}
 }
