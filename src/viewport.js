@@ -6,6 +6,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { parseGLB, fromBase64, listNodes } from './geometry.js';
 import { libraryRobotModel, robotResource } from './library.js';
 import { pointOnMesh } from './picking.js';
+import { baseWorldMatrix, frameOptions, locationAssignment, toolArgument } from './frames.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -114,6 +115,10 @@ export class Viewport {
     this.scene.add(this.path);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
+    this.baseFrames=new THREE.Group();
+    this.baseFrames.visible=false;
+    this.scene.add(this.baseFrames);
+    this.baseHelpers=new Map();
     this.previewPickMarker = this.createPickMarker('#00d8ff', 4);
     this.committedPickMarker = this.createPickMarker('#ff8c46', 3);
     this.orange = material('#ff5500', 0.28, 0.35);
@@ -340,7 +345,8 @@ export class Viewport {
     }
     this.applyBindings(fk);
     this.tool.matrix.copy(fk.flange);
-    const length = toolLength / 1000;
+    // Named TCPs are coordinate definitions, not authored physical tool geometry.
+    const length = typeof toolLength === 'number' ? toolLength / 1000 : 0;
     this.toolShaft.scale.y = Math.max(0.001, length - 0.04);
     this.toolShaft.position.z = Math.max(0, length - 0.04) / 2;
     this.toolPalm.position.z = Math.max(0, length - 0.045);
@@ -353,6 +359,7 @@ export class Viewport {
   updateTCP(fk, visible) {
     this.tcpAxes.visible = this.tcpDot.visible = this.robotGraphicsVisible && visible;
     this.tcpAxes.matrix.copy(fk.tcp);
+    this.tcpAxes.matrixWorldNeedsUpdate=true;
     this.tcpDot.position.copy(fk.position);
   }
 
@@ -389,11 +396,11 @@ export class Viewport {
     this.libraryRobots.set(instance.id, { root, links, resource });
   }
 
-  updateLibraryRobot(instance, showTCP = false) {
+  updateLibraryRobot(instance, showTCP = false, tool = instance.toolLength) {
     const entry = this.libraryRobots.get(instance.id);
     if (!entry) return;
     const model = libraryRobotModel(instance, entry.resource);
-    const fk = forward(instance.currentJoints, instance.toolLength, model);
+    const fk = forward(instance.currentJoints, tool, model);
     entry.root.visible = instance.visible;
     this.poseRobotLinks(entry.links, fk, model);
     if (showTCP) this.updateTCP(fk, instance.visible);
@@ -423,7 +430,31 @@ export class Viewport {
     }
   }
 
-  setPath(traces, targets, toolLength, selectedId, model = this.model, owner) {
+  setBaseFrames(robot, model, activeBaseId, visible=false) {
+    this.baseFrames.visible=Boolean(robot&&visible);
+    const frames=robot?frameOptions(robot,'base').filter(frame=>frame.id===activeBaseId||robot.frames?.bases.some(item=>item.id===frame.id)):[];
+    const wanted=new Set(frames.map(frame=>frame.id));
+    for(const [id,helper] of this.baseHelpers){
+      if(!wanted.has(id)){
+        this.baseFrames.remove(helper);helper.geometry.dispose();helper.material.dispose();this.baseHelpers.delete(id);
+      }
+    }
+    for(const frame of frames){
+      let helper=this.baseHelpers.get(frame.id);
+      if(!helper){
+        helper=new THREE.AxesHelper(.18);
+        helper.matrixAutoUpdate=false;
+        helper.material.depthTest=false;
+        helper.renderOrder=3;
+        this.baseFrames.add(helper);this.baseHelpers.set(frame.id,helper);
+      }
+      helper.matrix.copy(baseWorldMatrix(robot,model,frame.id));
+      if(frame.id===activeBaseId)helper.matrix.scale(new THREE.Vector3(1.65,1.65,1.65));
+      helper.matrixWorldNeedsUpdate=true;
+    }
+  }
+
+  setPath(traces, targets, toolLength, selectedId, model = this.model, owner, robot) {
     this.clearGroup(this.path);
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
@@ -434,7 +465,7 @@ export class Viewport {
     targets.forEach(target => {
       const selected = selectedId instanceof Set ? selectedId.has(target.id) : target.id === selectedId;
       const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#ff5500' : '#00d8ff', depthTest: false }));
-      marker.position.copy(forward(target.joints, toolLength, model).position);
+      marker.position.copy(forward(target.joints, robot ? toolArgument(robot,locationAssignment(target).toolId) : toolLength, model).position);
       marker.userData.location = { kind: 'location', id: target.id, ...owner };
       marker.renderOrder = 2;
       this.markers.add(marker);
