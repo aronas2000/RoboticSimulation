@@ -6,6 +6,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { parseGLB, fromBase64, listNodes } from './geometry.js';
 import { libraryRobotModel, robotResource } from './library.js';
 import { pointOnMesh } from './picking.js';
+import { selectionKey,uniqueSelection,selectionRectangle,rectangleMatches,normalizeViewerPreferences,pointerAction,displayAllowed,displayChanges } from './viewer-interactions.js';
 import { worldBodyMatrices } from './collision.js';
 import { equipmentFrame, applyEquipmentJoints } from './equipment.js';
 import { baseWorldMatrix, frameOptions, locationAssignment, toolArgument } from './frames.js';
@@ -59,7 +60,11 @@ export class Viewport {
     this.model=GENERIC;this.assets=new Map();this.linkGroups=[];this.equipmentParents=new Map();
     this.onPick = onPick;
     this.pickLevel = 'component';
-    this.pickIntent = 'point';
+    this.pickIntent = 'snap';
+    this.viewerPreferences=normalizeViewerPreferences();
+    this.navigationMode='select';
+    this.displayBlanked=[];this.displayIsolated=null;this.displayLayers=new Map();
+    this.extraHighlights=[];this.orthoHeight=4;
     this.pickRay = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.scene = new THREE.Scene();
@@ -74,13 +79,14 @@ export class Viewport {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setClearColor('#0d1117');
     element.prepend(this.renderer.domElement);
-    this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D robot workcell. Drag to orbit, right drag to pan, scroll to zoom.');
+    this.renderer.domElement.setAttribute('aria-label', 'Graphic Viewer. Left click selects, left drag selects a box, middle drag rotates, right drag pans.');
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.minDistance = 0.7;
     this.controls.maxDistance = 5000;
-    this.controls.maxPolarAngle = Math.PI / 2 + 0.05;
-    this.fit();
+    this.controls.maxPolarAngle = Math.PI - .001;
+    this.controls.zoomToCursor = true;
+    this.fit('iso');
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x75869a, 2.6));
     const light = new THREE.DirectionalLight(0xfff9f0, 3.4);
     light.position.set(0.8, -2, 5);
@@ -140,73 +146,190 @@ export class Viewport {
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(element);
     this.resize();
-    const canvas = this.renderer.domElement;
-    let pointerStart;
-    let rightStart;
-    let panning;
-    canvas.addEventListener('pointerdown', event => {
-      pointerStart = event.button === 0 ? [event.clientX, event.clientY] : null;
-      rightStart = event.button === 2 ? [event.clientX, event.clientY] : null;
-      panning = false;
+    this.bindPointerNavigation();
+  }
+
+  applyViewerPreferences(prefs){
+    this.viewerPreferences=normalizeViewerPreferences(prefs);
+    this.setProjection(this.viewerPreferences.projection);
+    this.setHighlightColors(this.viewerPreferences.hoverColor,this.viewerPreferences.selectionColor);
+    this.clearPickPreview();
+  }
+
+  setNavigationMode(mode){
+    this.navigationMode=mode;
+    this.element.dataset.navigation=mode;
+    this.cancelPointerGesture?.();
+    this.clearPickPreview();
+  }
+
+  bindPointerNavigation(){
+    const canvas=this.renderer.domElement,rectangle=this.element.querySelector('#viewer-selection-rectangle');
+    let gesture=null;
+    const fingers=new Set();
+    const clearBox=()=>{if(rectangle)rectangle.hidden=true;};
+    const cancel=()=>{const active=!!gesture;gesture=null;clearBox();this.clearPickPreview();return active;};
+    this.cancelPointerGesture=cancel;
+    const pos=e=>({x:e.clientX,y:e.clientY});
+    const draw=rect=>{
+      if(!rectangle)return;
+      const frame=this.element.getBoundingClientRect();
+      Object.assign(rectangle.style,{left:(rect.left-frame.left)+'px',top:(rect.top-frame.top)+'px',width:(rect.right-rect.left)+'px',height:(rect.bottom-rect.top)+'px'});
+      rectangle.dataset.crossing=String(rect.crossing);rectangle.hidden=false;
+    };
+    // Set the OrbitControls mapping before its pointerdown handler. Selection
+    // uses a null LEFT mapping, so left-drag cannot also rotate the camera.
+    canvas.addEventListener('pointerdown',event=>{
+      if(event.pointerType==='touch'){
+        fingers.add(event.pointerId);
+        if(fingers.size>1){cancel();return;}
+      }
+      if(gesture){cancel();return;}
+      const mode=this.framePickMode?'select':this.navigationMode;
+      const action=pointerAction(mode,this.viewerPreferences.profile,event.button,event,event.pointerType);
+      if(action==='box-select')canvas.setPointerCapture(event.pointerId);
+      const modified=event.ctrlKey||event.metaKey||event.shiftKey;
+      // OrbitControls reverses PAN/ROTATE for modifier keys; compensate to
+      // make the declared action independent of its internal modifier mapping.
+      const mouseAction=action==='box-select'?null:action==='zoom'?THREE.MOUSE.DOLLY:
+        action==='pan'||action==='context-pan'?(modified?THREE.MOUSE.ROTATE:THREE.MOUSE.PAN):
+        action==='rotate'||action==='orbit-select'?(modified?THREE.MOUSE.PAN:THREE.MOUSE.ROTATE):null;
+      const key=['LEFT','MIDDLE','RIGHT'][event.button];
+      if(key)this.controls.mouseButtons[key]=mouseAction;
+      this.element.focus({preventScroll:true});
+      gesture={id:event.pointerId,action,start:pos(event),button:event.button,dragged:false,toggle:!!(event.ctrlKey||event.metaKey),add:!!event.shiftKey};
       this.clearPickPreview();
-    });
-    canvas.addEventListener('pointermove', event => {
-      if (event.buttons) {
-        if (rightStart && Math.hypot(event.clientX - rightStart[0], event.clientY - rightStart[1]) > 4) panning = true;
-        if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) > 4) pointerStart = null;
+    },true);
+    canvas.addEventListener('pointermove',event=>{
+      if(gesture?.id===event.pointerId&&event.buttons){
+        const now=pos(event);
+        if(Math.hypot(now.x-gesture.start.x,now.y-gesture.start.y)>4)gesture.dragged=true;
+        if(gesture.dragged&&gesture.action==='box-select'&&!this.framePickMode)draw(selectionRectangle(gesture.start,now));
         return;
       }
-      const hovered = this.pickAt(event, false, true);
-      this.previewPick = hovered?.reference;
-      this.setHighlight('hover', this.objectForPick(hovered));
+      if(event.buttons||this.navigationMode!=='select'&&!this.framePickMode)return;
+      const hovered=this.pickAt(event,true,true);
+      this.previewPick=hovered?.reference;
+      this.setHighlight('hover',this.objectForPick(hovered));
       this.onPickPreview?.(this.previewPick);
     });
-    canvas.addEventListener('pointerleave', () => this.clearPickPreview());
-    canvas.addEventListener('pointercancel', () => {
-      pointerStart = null;
-      rightStart = null;
-      this.clearPickPreview();
-    });
-    canvas.addEventListener('contextmenu', event => event.preventDefault());
-    canvas.addEventListener('pointerup', event => {
-      if (event.button === 2) {
-        const start = rightStart;
-        rightStart = null;
-        if (start && !panning && Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 4) {
-          const target = this.pickAt(event, true, true);
-          if (target) this.onContextPick?.(target, event);
-        }
-        return;
+    canvas.addEventListener('pointerleave',()=>{if(!gesture)this.clearPickPreview();});
+    canvas.addEventListener('pointercancel',event=>{fingers.delete(event.pointerId);cancel();});
+    canvas.addEventListener('lostpointercapture',event=>{if(gesture?.id===event.pointerId)cancel();});
+    canvas.addEventListener('contextmenu',event=>event.preventDefault());
+    canvas.addEventListener('pointerup',event=>{
+      fingers.delete(event.pointerId);
+      const current=gesture;
+      if(!current||current.id!==event.pointerId)return;
+      gesture=null;clearBox();
+      const end=pos(event),dragged=current.dragged||Math.hypot(end.x-current.start.x,end.y-current.start.y)>4;
+      if(current.button===2&&!dragged){
+        const target=this.pickAt(event,true,true);
+        if(target)this.onContextPick?.(target,event);
+      }else if(current.button===0&&(current.action==='box-select'||current.action==='orbit-select')){
+        if(dragged&&current.action==='box-select'&&!this.framePickMode){
+          this.onBoxPick?.(this.pickRectangle(selectionRectangle(current.start,end)),{ctrlKey:current.toggle,shiftKey:current.add});
+        }else if(!dragged)this.onPick(this.pickAt(event,true,true),event);
       }
-      const start = pointerStart;
-      pointerStart = null;
-      if (!start || event.button !== 0 || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
-      this.onPick(this.pickAt(event, true, true), event);
     });
+  }
+
+  geometryRoots(){
+    return [...[...this.assets.values()].map(entry=>entry.wrapper),this.library,this.robot].filter(Boolean);
+  }
+
+  targetForMesh(object){
+    const entity=pickEntity(object);if(!entity)return null;
+    const component=this.pickLevel==='component';
+    return entity.kind==='asset'?{...entity,path:component?'':entity.path}:{...entity,link:component?undefined:entity.link};
+  }
+
+  acceptsPick(target){
+    if(!target)return false;
+    if(this.framePickMode)return target.kind!=='location';
+    const filters=this.viewerPreferences?.filters;
+    if(!filters)return true;
+    const asset=target.kind==='asset'?this.assets.get(target.id)?.asset:null;
+    const type=target.kind==='asset'?(asset?.equipment||asset?.attachment?'equipment':'geometry'):target.kind;
+    return filters.includes(type);
+  }
+
+  meshDisplayed(mesh){
+    return visibleInScene(mesh)&&mesh.layers.test(this.camera.layers);
+  }
+
+  projectBox(object,viewportBox){
+    if(object.geometry&&!object.geometry.boundingBox)object.geometry.computeBoundingBox();
+    const bounds=object.geometry?.boundingBox;
+    if(!bounds||bounds.isEmpty())return null;
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    for(let i=0;i<8;i++){
+      const v=new THREE.Vector3(i&1?bounds.max.x:bounds.min.x,i&2?bounds.max.y:bounds.min.y,i&4?bounds.max.z:bounds.min.z).applyMatrix4(object.matrixWorld);
+      const eye=v.clone().applyMatrix4(this.camera.matrixWorldInverse);
+      if(-eye.z<this.camera.near||-eye.z>this.camera.far)return null;
+      v.project(this.camera);
+      const x=viewportBox.left+(v.x+1)*viewportBox.width/2,y=viewportBox.top+(1-v.y)*viewportBox.height/2;
+      left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+    }
+    return {left,right,top,bottom};
+  }
+
+  pickRectangle(rect){
+    const box=this.renderer.domElement.getBoundingClientRect(),groups=new Map();
+    this.scene.updateMatrixWorld(true);this.camera.updateMatrixWorld(true);
+    for(const root of this.geometryRoots())root.traverseVisible(mesh=>{
+      if(!mesh.isMesh||!this.meshDisplayed(mesh))return;
+      const target=this.targetForMesh(mesh);if(!this.acceptsPick(target))return;
+      const key=selectionKey(target),existing=groups.get(key),bounds=this.projectBox(mesh,box);
+      if(!bounds){groups.set(key,{target,invalid:true,bounds:existing?.bounds});return;}
+      const a=existing?.bounds;
+      groups.set(key,{target,invalid:existing?.invalid,bounds:a?{left:Math.min(a.left,bounds.left),right:Math.max(a.right,bounds.right),top:Math.min(a.top,bounds.top),bottom:Math.max(a.bottom,bounds.bottom)}:bounds});
+    });
+    const targets=[...groups.values()].filter(g=>g.bounds&&(!g.invalid||rect.crossing)&&rectangleMatches(g.bounds,rect)).map(g=>g.target);
+    if(this.markers?.visible&&!this.framePickMode&&this.acceptsPick({kind:'location'})){
+      for(const marker of this.markers.children){
+        if(!this.meshDisplayed(marker))continue;
+        const v=marker.getWorldPosition(new THREE.Vector3()).project(this.camera);
+        if(v.z< -1||v.z>1)continue;
+        const x=box.left+(v.x+1)*box.width/2,y=box.top+(1-v.y)*box.height/2;
+        if(x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom)targets.push(marker.userData.location);
+      }
+    }
+    return uniqueSelection(targets);
+  }
+
+  visibleTargets(){
+    const targets=[];
+    for(const root of this.geometryRoots())root.traverseVisible(mesh=>{if(mesh.isMesh&&this.meshDisplayed(mesh)){const target=this.targetForMesh(mesh);if(this.acceptsPick(target))targets.push(target);}});
+    if(this.markers?.visible&&!this.framePickMode&&this.acceptsPick({kind:'location'}))for(const marker of this.markers.children)if(this.meshDisplayed(marker))targets.push(marker.userData.location);
+    return uniqueSelection(targets);
   }
 
   pickAt(event, includeLocations = false, includeReference = false) {
     const box = this.renderer.domElement.getBoundingClientRect();
+    if(!box.width||!box.height)return null;
     this.pointer.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
     this.scene.updateMatrixWorld();
     this.camera.updateMatrixWorld();
     this.pickRay.setFromCamera(this.pointer, this.camera);
-    if (includeLocations && this.markers.visible && !this.framePickMode) {
-      const marker = this.pickRay.intersectObjects(this.markers.children).find(hit => hit.object.visible);
-      if (marker) return marker.object.userData.location;
+    if (includeLocations && this.markers.visible && !this.framePickMode&&this.acceptsPick({kind:'location'})) {
+      let nearest=null,distance=9;
+      for(const marker of this.markers.children){
+        if(!this.meshDisplayed(marker))continue;
+        const v=marker.getWorldPosition(new THREE.Vector3()).project(this.camera);
+        if(v.z< -1||v.z>1)continue;
+        const d=Math.hypot((v.x-this.pointer.x)*box.width/2,(v.y-this.pointer.y)*box.height/2);
+        if(d<distance){distance=d;nearest=marker;}
+      }
+      if(nearest)return nearest.userData.location;
+      const marker=this.pickRay.intersectObjects(this.markers.children).find(hit=>this.meshDisplayed(hit.object));
+      if(marker)return marker.object.userData.location;
     }
-    const roots = [
-      ...[...this.assets.values()].filter(entry => entry.wrapper.visible).map(entry => entry.wrapper),
-      ...[this.library, this.robot].filter(root => root.visible),
-    ];
-    for (const hit of this.pickRay.intersectObjects(roots, true)) {
-      if (!hit.object.isMesh || !visibleInScene(hit.object)) continue;
-      const entity = pickEntity(hit.object);
-      if (!entity) continue;
-      const component = this.pickLevel === 'component';
-      const target = entity.kind === 'asset' ? { ...entity, path: component ? '' : entity.path }
-        : { ...entity, link: component ? undefined : entity.link };
-      if (includeReference) target.reference = this.referenceForPick(hit, entity, target, box);
+    for(const hit of this.pickRay.intersectObjects(this.geometryRoots(),true)){
+      if(!hit.object.isMesh||!this.meshDisplayed(hit.object))continue;
+      const entity=pickEntity(hit.object),target=this.targetForMesh(hit.object);
+      if(!this.acceptsPick(target))continue;
+      if(includeReference)target.reference=this.referenceForPick(hit,entity,target,box);
       return target;
     }
     return null;
@@ -245,13 +368,13 @@ export class Viewport {
 
   pickWorldPoint(reference, visibleOnly = false) {
     const object=this.pickReferenceObject(reference);
-    if(!object||(visibleOnly&&!visibleInScene(object)))return;
+    if(!object||(visibleOnly&&!this.objectDisplayed(object)))return;
     return object.localToWorld(new THREE.Vector3(...reference.local));
   }
 
   captureFramePoint(reference) {
     const object=this.pickReferenceObject(reference);
-    if(!object||!visibleInScene(object))throw Error('Pick a visible geometry point.');
+    if(!object||!this.objectDisplayed(object))throw Error('Pick a visible geometry point.');
     object.updateWorldMatrix(true,false);
     return {point:this.pickWorldPoint(reference).toArray(),matrix:object.matrixWorld.toArray()};
   }
@@ -303,8 +426,8 @@ export class Viewport {
     if (!marker.visible) return;
     marker.position.copy(point);
     marker.quaternion.copy(this.camera.quaternion);
-    const size = this.camera.getViewSize(depth, new THREE.Vector2());
-    marker.scale.setScalar(7 * size.y / Math.max(1, this.renderer.domElement.clientHeight));
+    const height=this.camera.isOrthographicCamera?(this.camera.top-this.camera.bottom)/this.camera.zoom:this.camera.getViewSize(depth,new THREE.Vector2()).y;
+    marker.scale.setScalar(7 * height / Math.max(1, this.renderer.domElement.clientHeight));
   }
 
 
@@ -433,6 +556,7 @@ export class Viewport {
     this.removeLibraryRobot(instance.id);
     this.library.add(root);
     this.libraryRobots.set(instance.id, { root, links, resource });
+    this.applyDisplayMask();
   }
 
   updateLibraryRobot(instance, showTCP = false, tool = instance.toolLength) {
@@ -451,7 +575,7 @@ export class Viewport {
     if (!entry) return;
     this.clearHighlightsUnder(entry.root);
     this.library.remove(entry.root);
-    this.libraryRobots.delete(id);
+    this.libraryRobots.delete(id);this.applyDisplayMask();
   }
 
   showRobotGraphics(visible) {
@@ -497,6 +621,7 @@ export class Viewport {
   setPath(traces, targets, toolLength, selectedId, model = this.model, owner, robot, verificationStates) {
     const verificationColors={pass:'#52c78a',warning:'#f6c453',error:'#ff5865',incomplete:'#a2acb9'};
     this.clearGroup(this.path);
+    this.clearHighlightsUnder(this.markers);
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
@@ -505,7 +630,7 @@ export class Viewport {
     });
     targets.forEach(target => {
       const selected = selectedId instanceof Set ? selectedId.has(target.id) : target.id === selectedId;
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: verificationColors[verificationStates?.get(target.id)] ?? (selected ? '#ff5500' : '#00d8ff'), depthTest: false }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected?(this.viewerPreferences?.selectionColor??'#ff5500'):(verificationColors[verificationStates?.get(target.id)]??'#00d8ff'), depthTest: false }));
       marker.position.copy(forward(target.joints, robot ? toolArgument(robot,locationAssignment(target).toolId) : toolLength, model).position);
       marker.userData.location = { kind: 'location', id: target.id, ...owner };
       marker.renderOrder = 2;
@@ -554,39 +679,101 @@ export class Viewport {
     }
   }
 
+  objectDisplayed(object){
+    if(!object||!visibleInScene(object))return false;
+    if(object.isMesh)return this.meshDisplayed(object);
+    let visible=false;
+    object.traverseVisible(node=>{if(node.isMesh&&this.meshDisplayed(node))visible=true;});
+    return visible;
+  }
+
+  applyDisplayMask(){
+    // Layers are a view-only mask. Original visibility, transforms, materials,
+    // ownership and collision capture are not modified.
+    if(!this.displayLayers)this.displayLayers=new Map();
+    for(const [mesh,mask] of this.displayLayers)mesh.layers.mask=mask;
+    this.displayLayers.clear();
+    if(this.displayBlanked?.length||this.displayIsolated){
+      for(const root of this.geometryRoots())root.traverse(mesh=>{
+        if(!mesh.isMesh)return;
+        const entity=pickEntity(mesh);
+        if(entity&&!displayAllowed(entity,this.displayBlanked,this.displayIsolated)){
+          this.displayLayers.set(mesh,mesh.layers.mask);mesh.layers.disable(0);
+        }
+      });
+    }
+    this.refreshHighlights();
+  }
+
+  displayObjects(targets,action){
+    const change=displayChanges(this.displayBlanked??[],this.displayIsolated??null,targets,action,t=>this.objectDisplayed(this.objectForPick(t)));
+    this.displayBlanked=change.blanked;this.displayIsolated=change.isolated;
+    this.applyDisplayMask();this.clearPickPreview();
+  }
+
+  visibleBounds(objects){
+    const bounds=new THREE.Box3();
+    for(const object of objects){
+      if(!object||!visibleInScene(object))continue;
+      object.updateWorldMatrix(true,true);
+      object.traverseVisible(mesh=>{
+        if(!mesh.isMesh||!this.meshDisplayed(mesh))return;
+        if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
+        if(mesh.geometry.boundingBox)bounds.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+      });
+    }
+    return bounds;
+  }
+
   canFitSelection(target) {
-    const object = this.objectForPick(target);
-    return Boolean(object && visibleInScene(object));
+    return !this.visibleBounds((Array.isArray(target)?target:[target]).map(t=>this.objectForPick(t))).isEmpty();
   }
 
   fitSelection(target) {
-    const object = this.objectForPick(target);
-    if (!object || !visibleInScene(object)) return;
-    object.updateWorldMatrix(true, false);
-    const bounds = new THREE.Box3().setFromObject(object);
-    if (bounds.isEmpty()) return;
-    this.frameBounds(bounds, this.camera.position.clone().sub(this.controls.target));
+    const bounds=this.visibleBounds((Array.isArray(target)?target:[target]).map(t=>this.objectForPick(t)));
+    if(bounds.isEmpty())return;
+    this.frameBounds(bounds,this.camera.position.clone().sub(this.controls.target));
   }
 
-  fit(view = 'iso') {
-    const bounds=new THREE.Box3();
-    if(this.robot?.visible)bounds.expandByObject(this.robot);
-    if (this.library?.visible) for (const group of this.library.children) if (group.visible) bounds.expandByObject(group);
-    for(const entry of this.assets.values())if(entry.wrapper.visible)bounds.expandByObject(entry.wrapper);
+  fit(view) {
+    const bounds=this.visibleBounds(this.geometryRoots());
     if(bounds.isEmpty())bounds.set(new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(2,1,2));
-    const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],front:[0,-1,.0001]};
-    this.frameBounds(bounds, new THREE.Vector3(...directions[view]));
+    const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],bottom:[0,-.0001,-1],front:[0,-1,0],rear:[0,1,0],left:[-1,0,0],right:[1,0,0]};
+    const direction=directions[view]?new THREE.Vector3(...directions[view]):this.camera.position.clone().sub(this.controls.target);
+    this.frameBounds(bounds,direction.lengthSq()>1e-12?direction:new THREE.Vector3(...directions.iso));
+  }
+
+  setProjection(projection){
+    const orthographic=projection==='orthographic',old=this.camera;
+    if(Boolean(old.isOrthographicCamera)===orthographic)return;
+    const distance=Math.max(.01,old.position.distanceTo(this.controls.target));
+    const rect=this.element.getBoundingClientRect(),aspect=rect.width>0&&rect.height>0?rect.width/rect.height:1;
+    const fov=37,viewHeight=old.isOrthographicCamera?(old.top-old.bottom)/old.zoom:2*distance*Math.tan(THREE.MathUtils.degToRad(old.fov/2))/old.zoom;
+    const camera=orthographic?new THREE.OrthographicCamera(-viewHeight*aspect/2,viewHeight*aspect/2,viewHeight/2,-viewHeight/2,old.near,old.far):new THREE.PerspectiveCamera(fov,aspect,old.near,old.far);
+    camera.up.copy(old.up);camera.position.copy(old.position);camera.quaternion.copy(old.quaternion);camera.layers.mask=old.layers.mask;
+    if(orthographic)this.orthoHeight=viewHeight;
+    else camera.position.copy(this.controls.target).add(old.position.clone().sub(this.controls.target).normalize().multiplyScalar(viewHeight/(2*Math.tan(THREE.MathUtils.degToRad(fov/2)))));
+    const nextDistance=camera.position.distanceTo(this.controls.target);camera.near=Math.max(.0001,Math.min(old.near,nextDistance/1000));camera.far=Math.max(old.far,nextDistance*20);camera.updateProjectionMatrix();
+    this.camera=camera;this.controls.object=camera;this.controls.update();this.resize();
   }
 
   frameBounds(bounds, direction) {
     const center=bounds.getCenter(new THREE.Vector3());
     const size=bounds.getSize(new THREE.Vector3());
-    const radius=Math.max(size.length()/2,.5);
-    const distance=radius/Math.sin(THREE.MathUtils.degToRad(this.camera.fov/2))/Math.min(1,this.camera.aspect)*1.12;
+    const radius=Math.max(size.length()/2,.005);
+    const rawAspect=this.camera.isOrthographicCamera?(this.camera.right-this.camera.left)/(this.camera.top-this.camera.bottom):this.camera.aspect;
+    const aspect=Number.isFinite(rawAspect)&&rawAspect>.01?rawAspect:1;
+    const distance=radius/Math.sin(THREE.MathUtils.degToRad((this.camera.fov??37)/2))/Math.min(1,aspect)*1.12;
+    this.controls.minDistance=Math.max(.001,Math.min(.7,distance*.2));
+    this.controls.maxDistance=Math.max(5000,distance*10);
     this.controls.target.copy(center);
     this.camera.position.copy(center).add(direction.normalize().multiplyScalar(distance));
-    this.camera.near=Math.max(.001,distance/10000);this.camera.far=Math.max(40,distance*20);this.camera.updateProjectionMatrix();
-    this.controls.update();
+    this.camera.near=Math.max(.0001,distance/10000);this.camera.far=Math.max(40,distance*20);
+    if(this.camera.isOrthographicCamera){
+      this.orthoHeight=radius*2.24/Math.min(1,aspect);this.camera.zoom=1;
+      this.camera.top=this.orthoHeight/2;this.camera.bottom=-this.camera.top;this.camera.right=this.camera.top*aspect;this.camera.left=-this.camera.right;
+    }
+    this.camera.updateProjectionMatrix();this.controls.update();
   }
 
   async setModel(model, instanceId) {
@@ -606,7 +793,7 @@ export class Viewport {
       if (this.model !== model) return;
       this.linkGroups = this.addRobotLinks(this.robot, meshes);
     }
-    this.showRobotGraphics(this.robotGraphicsVisible);
+    this.showRobotGraphics(this.robotGraphicsVisible);this.applyDisplayMask();
   }
 
   async addAsset(asset,scene) {
@@ -615,7 +802,7 @@ export class Viewport {
     const wrapper=new THREE.Group();wrapper.name=asset.name;wrapper.add(scene);this.scene.add(wrapper);
     wrapper.updateMatrixWorld(true);
     const nodes=listNodes(scene);nodes.forEach(n=>{n.object.userData.assetId=asset.id;n.object.userData.assetPath=n.path;n.original=n.object.matrix.clone();});
-    const entry={asset,wrapper,scene,nodes};this.assets.set(asset.id,entry);this.placeAsset(asset.id);return entry;
+    const entry={asset,wrapper,scene,nodes};this.assets.set(asset.id,entry);this.placeAsset(asset.id);this.applyDisplayMask();return entry;
   }
 
   placement(asset) {
@@ -669,6 +856,7 @@ export class Viewport {
     this.clearHighlightsUnder(entry.wrapper);
     entry.wrapper.traverse(o=>{o.geometry?.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose();});
     this.scene.remove(entry.wrapper);this.assets.delete(id);
+    this.applyDisplayMask();
   }
 
   resetAssetPose(id) {
@@ -708,6 +896,7 @@ export class Viewport {
       const entry = this.assets.get(target.id);
       return target.path ? entry?.nodes.find(node => node.path === target.path)?.object : entry?.wrapper;
     }
+    if(target?.kind==='location')return this.markers?.children.find(marker=>selectionKey(marker.userData.location)===selectionKey(target));
     if (target?.kind !== 'robot') return null;
     if (target.id === this.robot.userData.localRobotId) return target.link === undefined ? this.robot : this.linkGroups[target.link];
     const entry = this.libraryRobots.get(target.id);
@@ -715,50 +904,65 @@ export class Viewport {
   }
 
   select(target) {
+    this.selectMany(target?[target]:[]);
+  }
+
+  selectMany(targets){
     this.clearPickPreview();
-    this.setHighlight('selection', this.objectForPick(target));
+    for(const highlight of this.extraHighlights??[])this.disposeHighlight(highlight);
+    this.extraHighlights=[];
+    const objects=[...new Set(uniqueSelection(targets).map(t=>this.objectForPick(t)).filter(Boolean))];
+    this.setHighlight('selection',objects[0]??null);
+    for(const object of objects.slice(1))this.extraHighlights.push(this.createHighlight('selection',object));
+    this.refreshHighlights();
+  }
+
+  createHighlight(kind,object){
+    const color=kind==='hover'?(this.viewerPreferences?.hoverColor??'#00d8ff'):(this.viewerPreferences?.selectionColor??'#ff5500');
+    const highlight=new THREE.BoxHelper(object,color);highlight.raycast=()=>{};this.scene.add(highlight);return highlight;
+  }
+
+  disposeHighlight(highlight){
+    if(!highlight)return;
+    this.scene.remove(highlight);highlight.geometry.dispose();highlight.material.dispose();
   }
 
   setHighlight(kind, object) {
-    const previous = this[kind];
-    if (previous?.object === object) return;
-    if (previous) {
-      this.scene.remove(previous);
-      previous.geometry.dispose();
-      previous.material.dispose();
-    }
-    this[kind] = object ? new THREE.BoxHelper(object, kind === 'hover' ? '#00d8ff' : '#ff5500') : null;
-    if (this[kind]) {
-      this[kind].raycast = () => {};
-      this.scene.add(this[kind]);
-      this.refreshHighlights();
-    }
+    const previous=this[kind];
+    if(previous?.object===object)return;
+    this.disposeHighlight(previous);
+    this[kind]=object?this.createHighlight(kind,object):null;
+    this.refreshHighlights();
+  }
+
+  setHighlightColors(hover,selection){
+    this.hover?.material.color.set(hover);
+    for(const highlight of [this.selection,...(this.extraHighlights??[])])highlight?.material.color.set(selection);
+    this.previewPickMarker?.material.color.set(hover);this.committedPickMarker?.material.color.set(selection);
   }
 
   clearHighlightsUnder(root) {
-    for (const kind of ['selection', 'hover']) {
-      for (let node = this[kind]?.object; node; node = node.parent) {
-        if (node !== root) continue;
-        this.setHighlight(kind, null);
-        break;
-      }
-    }
+    const inside=highlight=>{for(let node=highlight?.object;node;node=node.parent)if(node===root)return true;return false;};
+    for(const kind of ['selection','hover'])if(inside(this[kind]))this.setHighlight(kind,null);
+    this.extraHighlights=(this.extraHighlights??[]).filter(highlight=>{if(!inside(highlight))return true;this.disposeHighlight(highlight);return false;});
   }
 
   refreshHighlights() {
-    for (const highlight of [this.selection, this.hover]) {
-      if (!highlight) continue;
-      highlight.visible = visibleInScene(highlight.object) &&
-        (highlight !== this.hover || highlight.object !== this.selection?.object);
-      if (highlight.visible) highlight.update();
+    const committed=[this.selection,...(this.extraHighlights??[])].filter(Boolean);
+    for(const highlight of [...committed,this.hover]){
+      if(!highlight)continue;
+      highlight.visible=this.objectDisplayed(highlight.object)&&(highlight!==this.hover||!committed.some(item=>item.object===highlight.object));
+      if(highlight.visible)highlight.update();
     }
   }
 
   resize() {
-    const { width, height } = this.element.getBoundingClientRect();
-    this.camera.aspect = width / Math.max(1, height);
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    const {width,height}=this.element.getBoundingClientRect();if(width<1||height<1)return;
+    const aspect=width/height;
+    if(this.camera.isOrthographicCamera){
+      const h=this.orthoHeight??4;this.camera.top=h/2;this.camera.bottom=-h/2;this.camera.right=h*aspect/2;this.camera.left=-this.camera.right;
+    }else this.camera.aspect=aspect;
+    this.camera.updateProjectionMatrix();this.renderer.setSize(width,height);
   }
 
   render() {

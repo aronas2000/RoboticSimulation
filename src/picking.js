@@ -16,14 +16,11 @@ export function pointOnMesh(hit, intent, pixelsFromPointer) {
   const vertices = [face.a, face.b, face.c].map(index =>
     object.getVertexPosition(index, new Vector3()).applyMatrix4(object.matrixWorld));
   if (intent === 'snap') {
-    let best = picked;
-    let distance = 10;
-    for (const [vertex, candidate] of vertices.entries()) {
-      const pixels = pixelsFromPointer(candidate);
-      if (pixels > distance) continue;
-      distance = pixels;
-      best = { ...picked, point: candidate, feature: 'mesh-vertex', vertex };
-    }
+    const candidates=vertices.map((candidate,vertex)=>({...picked,point:candidate,feature:'mesh-vertex',vertex}));
+    for(let edge=0;edge<3;edge++)candidates.push({...picked,point:vertices[edge].clone().lerp(vertices[(edge+1)%3],.5),feature:'mesh-edge-center',edge});
+    candidates.push({...picked,point:vertices[0].clone().add(vertices[1]).add(vertices[2]).multiplyScalar(1/3),feature:'mesh-face-center'});
+    let best=candidates[0],distance=Infinity;
+    for(const candidate of candidates){const pixels=pixelsFromPointer(candidate.point);if(pixels<distance){best=candidate;distance=pixels;}}
     return best;
   }
 
@@ -82,5 +79,7 @@ export function validatePickReference(reference, study, resolveResource) {
   if (feature === 'triangle') return result;
   if (feature === 'mesh-vertex' && intent === 'snap' && [0, 1, 2].includes(vertex)) return { ...result, vertex };
   if (feature === 'mesh-edge' && intent === 'edge' && [0, 1, 2].includes(edge)) return { ...result, edge };
+  if (feature === 'mesh-edge-center' && intent === 'snap' && [0,1,2].includes(edge)) return {...result,edge};
+  if (feature === 'mesh-face-center' && intent === 'snap') return result;
   throw new Error('Invalid pick reference feature.');
 }

@@ -22,6 +22,10 @@ The current GitHub source includes continuous interval checks and conservative s
 
 The ribbon is now generated from a shared command catalog. See [Ribbon and command architecture](RIBBON_COMMANDS.md) for command state/dispatch, Quick Access, command search and acceptance checks. Existing engineering handlers and Study data remain unchanged. The historical Sites baseline does not verify this newer GitHub release.
 
+## PS-style UI/UX milestone 2
+
+[Graphic Viewer navigation and selection](GRAPHIC_VIEWER.md) adds a movable registry-backed toolbar, camera presets/projection, PS-style mouse profile, selection filters, scene multi-selection, tessellated Snap points and view-only display masks. Existing Study and collision geometry remain authoritative. Hosted visual and pointer interaction validation are outstanding.
+
 ## Architecture
 
 | Area | Entry points |
@@ -32,6 +36,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Graphic Viewer interactions | `src/viewport.js`, `src/picking.js`, `src/viewer-interactions.js`, `src/viewer-workspace.js`, `src/graphic-viewer.css` |
 | Ribbon / command architecture | `src/command-catalog.js`, `src/command-workspace.js`, `src/command-workspace.css` |
 | Continuous collision and swept envelopes | `src/collision.js`, `src/mesh-bvh.js`, `src/swept-volume.js`, `src/continuous-collision.js`, `src/collision-worker.js` |
 | Tests and CI | `test/`, `.github/workflows/ci.yml` |
