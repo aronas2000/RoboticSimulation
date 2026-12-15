@@ -5,6 +5,7 @@ import { GENERIC } from './models.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { parseGLB, fromBase64, listNodes } from './geometry.js';
 import { libraryRobotModel, robotResource } from './library.js';
+import { pointOnMesh } from './picking.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -33,21 +34,20 @@ function visibleInScene(object) {
   return true;
 }
 
-function scenePick(hits, pickLevel) {
-  for (const { object } of hits) {
-    if (!object.isMesh || !visibleInScene(object)) continue;
-    let link;
-    for (let node = object; node; node = node.parent) {
-      const { libraryRobotId, robotLink, assetId, assetPath, localRobotId } = node.userData;
-      link ??= robotLink;
-      if (libraryRobotId) {
-        return { kind: 'robot', id: libraryRobotId, link: pickLevel === 'link' ? link : undefined };
-      }
-      if (assetId) return { kind: 'asset', id: assetId, path: assetPath ?? '' };
-      if (localRobotId) return { kind: 'robot', id: localRobotId };
-    }
+function pickEntity(object) {
+  let link;
+  for (let node = object; node; node = node.parent) {
+    const { libraryRobotId, robotLink, assetId, assetPath, localRobotId } = node.userData;
+    link ??= robotLink;
+    if (libraryRobotId || localRobotId) return { kind: 'robot', id: libraryRobotId ?? localRobotId, link };
+    if (assetId) return { kind: 'asset', id: assetId, path: assetPath ?? '' };
   }
-  return null;
+}
+
+function childPath(root, object) {
+  const path = [];
+  for (let node = object; node !== root; node = node.parent) path.unshift(node.parent.children.indexOf(node));
+  return path.join('/');
 }
 
 export class Viewport {
@@ -56,6 +56,7 @@ export class Viewport {
     this.model=GENERIC;this.assets=new Map();this.linkGroups=[];
     this.onPick = onPick;
     this.pickLevel = 'component';
+    this.pickIntent = 'point';
     this.pickRay = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.scene = new THREE.Scene();
@@ -113,6 +114,8 @@ export class Viewport {
     this.scene.add(this.path);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
+    this.previewPickMarker = this.createPickMarker('#00d8ff', 4);
+    this.committedPickMarker = this.createPickMarker('#ff8c46', 3);
     this.orange = material('#ff5500', 0.28, 0.35);
     this.dark = material('#303d4e', 0.4, 0.4);
     this.silver = material('#a6b2c2', 0.7, 0.3);
@@ -134,7 +137,7 @@ export class Viewport {
       pointerStart = event.button === 0 ? [event.clientX, event.clientY] : null;
       rightStart = event.button === 2 ? [event.clientX, event.clientY] : null;
       panning = false;
-      this.setHighlight('hover', null);
+      this.clearPickPreview();
     });
     canvas.addEventListener('pointermove', event => {
       if (event.buttons) {
@@ -142,13 +145,16 @@ export class Viewport {
         if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) > 4) pointerStart = null;
         return;
       }
-      this.setHighlight('hover', this.objectForPick(this.pickAt(event)));
+      const hovered = this.pickAt(event, false, true);
+      this.previewPick = hovered?.reference;
+      this.setHighlight('hover', this.objectForPick(hovered));
+      this.onPickPreview?.(this.previewPick);
     });
-    canvas.addEventListener('pointerleave', () => this.setHighlight('hover', null));
+    canvas.addEventListener('pointerleave', () => this.clearPickPreview());
     canvas.addEventListener('pointercancel', () => {
       pointerStart = null;
       rightStart = null;
-      this.setHighlight('hover', null);
+      this.clearPickPreview();
     });
     canvas.addEventListener('contextmenu', event => event.preventDefault());
     canvas.addEventListener('pointerup', event => {
@@ -164,11 +170,11 @@ export class Viewport {
       const start = pointerStart;
       pointerStart = null;
       if (!start || event.button !== 0 || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
-      this.onPick(this.pickAt(event, true));
+      this.onPick(this.pickAt(event, true, true));
     });
   }
 
-  pickAt(event, includeLocations = false) {
+  pickAt(event, includeLocations = false, includeReference = false) {
     const box = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1);
     this.scene.updateMatrixWorld();
@@ -182,7 +188,79 @@ export class Viewport {
       ...[...this.assets.values()].filter(entry => entry.wrapper.visible).map(entry => entry.wrapper),
       ...[this.library, this.robot].filter(root => root.visible),
     ];
-    return scenePick(this.pickRay.intersectObjects(roots, true), this.pickLevel);
+    for (const hit of this.pickRay.intersectObjects(roots, true)) {
+      if (!hit.object.isMesh || !visibleInScene(hit.object)) continue;
+      const entity = pickEntity(hit.object);
+      if (!entity) continue;
+      const component = this.pickLevel === 'component';
+      const target = entity.kind === 'asset' ? { ...entity, path: component ? '' : entity.path }
+        : { ...entity, link: component ? undefined : entity.link };
+      if (includeReference) target.reference = this.referenceForPick(hit, entity, target, box);
+      return target;
+    }
+    return null;
+  }
+
+  referenceForPick(hit, entity, target, box) {
+    const intent = this.pickIntent;
+    if (intent === 'origin') {
+      const base = { ...target, link: 0 };
+      const anchor = target.kind === 'robot' && target.link === undefined && this.objectForPick(base) ? base : target;
+      // The base link carries placement for mesh robots. Imported components use their own origin.
+      return { anchor: { ...anchor }, local: [0, 0, 0], intent, feature: 'origin' };
+    }
+
+    const anchor = { ...entity };
+    let frame = this.objectForPick(anchor);
+    if (anchor.kind === 'robot' && anchor.link === undefined && frame) {
+      anchor.meshPath = childPath(frame, hit.object);
+      frame = hit.object;
+    }
+    if (!frame) return;
+    const { point, ...feature } = pointOnMesh(hit, intent, vertex => {
+      const projected = vertex.clone().project(this.camera);
+      return Math.hypot((projected.x - this.pointer.x) * box.width / 2, (projected.y - this.pointer.y) * box.height / 2);
+    });
+    return { anchor, local: frame.worldToLocal(point).toArray(), intent, ...feature };
+  }
+
+  pickWorldPoint(reference, visibleOnly = false) {
+    if (!reference) return;
+    const { anchor, local } = reference;
+    let object = this.objectForPick(anchor);
+    if (anchor.meshPath) {
+      for (const index of anchor.meshPath.split('/')) object = object?.children[Number(index)];
+    }
+    if (!object || (visibleOnly && !visibleInScene(object))) return;
+    return object.localToWorld(new THREE.Vector3(...local));
+  }
+
+  clearPickPreview() {
+    this.previewPick = undefined;
+    this.setHighlight('hover', null);
+    this.onPickPreview?.();
+  }
+
+  createPickMarker(color, order) {
+    const marker = new THREE.Mesh(new THREE.RingGeometry(0.64, 1, 24),
+      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+    marker.visible = false;
+    marker.renderOrder = order;
+    this.scene.add(marker);
+    return marker;
+  }
+
+  showPickMarker(marker, reference) {
+    const point = this.pickWorldPoint(reference, true);
+    marker.visible = Boolean(point);
+    if (!point) return;
+    const depth = -point.clone().applyMatrix4(this.camera.matrixWorldInverse).z;
+    marker.visible = depth >= this.camera.near && depth <= this.camera.far;
+    if (!marker.visible) return;
+    marker.position.copy(point);
+    marker.quaternion.copy(this.camera.quaternion);
+    const size = this.camera.getViewSize(depth, new THREE.Vector2());
+    marker.scale.setScalar(7 * size.y / Math.max(1, this.renderer.domElement.clientHeight));
   }
 
 
@@ -488,13 +566,13 @@ export class Viewport {
       return target.path ? entry?.nodes.find(node => node.path === target.path)?.object : entry?.wrapper;
     }
     if (target?.kind !== 'robot') return null;
-    if (target.id === this.robot.userData.localRobotId) return this.robot;
+    if (target.id === this.robot.userData.localRobotId) return target.link === undefined ? this.robot : this.linkGroups[target.link];
     const entry = this.libraryRobots.get(target.id);
     return target.link === undefined ? entry?.root : entry?.links[target.link];
   }
 
   select(target) {
-    this.setHighlight('hover', null);
+    this.clearPickPreview();
     this.setHighlight('selection', this.objectForPick(target));
   }
 
@@ -542,6 +620,9 @@ export class Viewport {
 
   render() {
     this.controls.update();
+    this.camera.updateMatrixWorld();
+    this.showPickMarker(this.committedPickMarker, this.committedPick);
+    this.showPickMarker(this.previewPickMarker, this.previewPick);
     this.renderer.render(this.scene, this.camera);
   }
 }

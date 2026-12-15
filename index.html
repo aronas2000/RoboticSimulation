@@ -79,6 +79,10 @@
  <aside id="operations-viewer" class="dock operations-dock"><div class="dock-title"><strong>Operations</strong><span>▾</span></div><div class="viewer-toolbar"><svg class="icon"><use href="#i-open"/></svg><button id="operation-new-path" type="button" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Path</button></div><div id="operations-tree" class="operations-tree" aria-label="Study operations"></div><div class="dock-tab">Operations</div></aside>
  <div id="resize-operations" class="splitter vertical"></div>
  <aside id="objects-viewer" class="dock objects-dock"><div class="dock-title"><strong>Objects</strong><span>▾</span></div><div class="viewer-toolbar"><svg class="icon"><use href="#i-cube"/></svg><input id="object-filter" placeholder="Filter objects" aria-label="Filter objects"></div><div id="object-tree" class="object-tree"></div><section class="properties-viewer"><div class="properties-title">Properties</div><div id="selection-properties" aria-live="polite">No object selected.</div>
+<div id="pick-reference" hidden>
+ <div class="pick-reference-heading"><strong>Picked reference</strong><button id="clear-pick-reference" type="button" class="button" aria-label="Clear picked reference">Clear</button></div>
+ <p id="pick-reference-feature"></p><p id="pick-reference-world"></p>
+</div>
 <dl id="link-properties" hidden>
  <div><dt>Robot</dt><dd id="link-owner"></dd></div>
  <div><dt>Joint</dt><dd id="link-joint"></dd></div>
@@ -94,12 +98,13 @@
 </form>
 </div><div id="asset-properties" hidden><label>Name<input id="asset-name" maxlength="256"></label><div class="property-pair"><label>Units<select id="asset-units"><option value="mm">Millimeters</option><option value="m">Meters</option><option value="in">Inches</option></select></label><label>Up axis<select id="asset-up"><option>Z</option><option>Y</option></select></label></div><div class="property-triple"><label>X<input id="asset-x" type="number" step="1"></label><label>Y<input id="asset-y" type="number" step="1"></label><label>Z<input id="asset-z" type="number" step="1"></label></div><div class="property-triple"><label>A<input id="asset-a" type="number" step="1"></label><label>B<input id="asset-b" type="number" step="1"></label><label>C<input id="asset-c" type="number" step="1"></label></div><small>Placement: mm / degrees, relative to WORLD</small><div class="property-buttons"><button id="asset-apply">Apply placement</button><button id="asset-remove">Remove file</button></div></div></section><div class="dock-tab">Objects</div></aside>
  <div id="resize-objects" class="splitter vertical"></div>
- <section id="viewport" class="viewport"><div class="viewport-title"><span id="active-model">KUKA KR 60 HA</span><small id="viewport-mode">Standard mode · WORLD</small></div><div class="viewport-tools" role="group" aria-label="Graphic Viewer controls">
+ <section id="viewport" class="viewport"><div class="viewport-title"><span id="active-model">KUKA KR 60 HA</span><small id="viewport-mode">Mesh geometry · WORLD</small></div><div class="viewport-tools" role="group" aria-label="Graphic Viewer controls">
  <button id="viewport-fit" type="button" class="button">Fit all</button>
  <button id="viewport-fit-selection" type="button" class="button" disabled>Fit selection</button>
  <label>View <select id="viewport-view"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label>
- <label>Pick level <select id="pick-level"><option value="component">Component</option><option value="link">Robot link</option></select></label>
-</div><div class="viewport-help">Left drag: orbit · Right drag: pan · Wheel: zoom · F: fit</div><div class="axis-corner"><span class="axis-z">Z</span><span class="axis-y">Y</span><span class="axis-x">X</span></div><div id="webgl-error" hidden>WebGL is unavailable in this browser.</div><div id="import-progress" class="import-progress" hidden>Reading geometry…</div></section>
+ <label>Pick Level <select id="pick-level"><option value="component">Component</option><option value="entity">Entity / link</option><option disabled>Surface (CAD required)</option><option disabled>Edge (CAD required)</option></select></label>
+ <label>Pick Intent <select id="pick-intent" title="Snap uses nearby mesh vertices. On Edge uses the hit triangle’s nearest edge."><option value="point">Where Picked</option><option value="snap">Snap</option><option value="origin">Self-Origin</option><option value="edge">On Edge</option></select></label>
+</div><output id="pick-preview" aria-live="off" hidden></output><div class="viewport-help">Left drag: orbit · Right drag: pan · Wheel: zoom · F: fit</div><div class="axis-corner"><span class="axis-z">Z</span><span class="axis-y">Y</span><span class="axis-x">X</span></div><div id="webgl-error" hidden>WebGL is unavailable in this browser.</div><div id="import-progress" class="import-progress" hidden>Reading geometry…</div></section>
  <div id="resize-path" class="splitter horizontal"></div>
  <section id="path-editor" class="dock path-dock"><div class="dock-title"><strong>Path Editor</strong><span id="target-count"></span></div>
 <div class="path-workflow" aria-label="Path controls" role="group">

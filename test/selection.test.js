@@ -101,3 +101,75 @@ test('Fit selection frames the chosen robot link from the current view and skips
   viewport.fitSelection(hidden);
   assert.deepEqual(viewport.controls.target.toArray(), [2, 1.5, 0]);
 });
+
+test('Pick Level controls ownership while Pick Intent controls the point', () => {
+  const viewport = selectionScene();
+  const nearCorner = { clientX: 632, clientY: 114 };
+  const pick = (level, intent) => {
+    viewport.pickLevel = level;
+    viewport.pickIntent = intent;
+    return viewport.pickAt(nearCorner, false, true);
+  };
+  const distance = (a, b) => viewport.pickWorldPoint(a).distanceTo(viewport.pickWorldPoint(b));
+  const component = pick('component', 'point');
+  const entity = pick('entity', 'point');
+  assert.equal(component.link, undefined);
+  assert.equal(entity.link, 1);
+  assert.equal(component.reference.anchor.link, 1);
+  assert.deepEqual(component.reference, entity.reference);
+  assert.equal(component.reference.feature, 'triangle');
+
+  const snap = pick('component', 'snap');
+  assert.equal(snap.reference.feature, 'mesh-vertex');
+  assert.ok(distance(snap.reference, component.reference) > 0.04);
+  const edge = pick('component', 'edge');
+  assert.equal(edge.reference.feature, 'mesh-edge');
+  assert.ok(distance(edge.reference, component.reference) > 0.02);
+
+  const componentOrigin = pick('component', 'origin').reference;
+  const entityOrigin = pick('entity', 'origin').reference;
+  assert.deepEqual(viewport.pickWorldPoint(componentOrigin).toArray(), [2, 0.5, 0]);
+  assert.deepEqual(viewport.pickWorldPoint(entityOrigin).toArray(), [2, 1.5, 0]);
+
+  const before = viewport.pickWorldPoint(entity.reference);
+  const right = viewport.libraryRobots.get('right');
+  right.root.position.x += 3;
+  right.links[1].position.y += 2;
+  assert.deepEqual(viewport.pickWorldPoint(entity.reference).sub(before).toArray().map(n => Math.round(n)), [3, 2, 0]);
+  right.root.visible = false;
+  assert.equal(viewport.pickWorldPoint(entity.reference, true), undefined);
+});
+
+test('Component selects the whole import while Entity selects its hit mesh', () => {
+  const viewport = selectionScene();
+  const wrapper = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+  mesh.userData = { assetId: 'fixture', assetPath: '0/0' };
+  wrapper.add(mesh);
+  viewport.scene.add(wrapper);
+  viewport.assets.set('fixture', { wrapper, nodes: [{ path: '0/0', object: mesh }] });
+  viewport.pickIntent = 'snap';
+  viewport.pickLevel = 'component';
+  const component = viewport.pickAt({ clientX: 400, clientY: 300 }, false, true);
+  assert.equal(component.path, '');
+  assert.equal(component.reference.feature, 'triangle');
+  assert.equal(component.reference.anchor.path, '0/0');
+  viewport.pickLevel = 'entity';
+  assert.equal(viewport.pickAt({ clientX: 400, clientY: 300 }).path, '0/0');
+});
+
+test('A local robot’s moving mesh can anchor a hit even at Component level', () => {
+  const viewport = selectionScene();
+  viewport.robot.userData.localRobotId = 'mechanism';
+  viewport.linkGroups = [];
+  const mount = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  mount.add(mesh);
+  viewport.robot.add(mount);
+  viewport.pickLevel = 'component';
+  viewport.pickIntent = 'point';
+  const { reference } = viewport.pickAt({ clientX: 400, clientY: 300 }, false, true);
+  assert.equal(reference.anchor.meshPath, '0/0');
+  mount.position.set(1, 2, 3);
+  assert.deepEqual(viewport.pickWorldPoint(reference).toArray(), [1, 2, 3.5]);
+});
