@@ -75,6 +75,7 @@ const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
 let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor,robotCenter;
 let pathPickDraft=null;
 let frameDraft=null;
+let lastJogGate='';
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
 let selectedId = null;
@@ -910,9 +911,10 @@ function renderRobotCenter() {
 function updateSelectionCommands() {
   const selectedRobot = (selection?.kind === 'robot' && robotFor(selection.id) === motion)
     || (selection?.kind === 'location' && isCurrentLocation(selection));
-  $('go-to-location').disabled = selectedIds.size !== 1;
+  $('go-to-location').disabled = selectedIds.size !== 1 || !!frameDraft || !!pathPickDraft || !!robotCenter?.hold.session;
   updatePathCommands();
   const robotCommandUnavailable = !activePath.id || !selectedRobot || playing || !!frameDraft || !!pathPickDraft || !!robotCenter?.hold.session;
+  $('home').disabled=!JOINTS.length||!!frameDraft||!!pathPickDraft||!!robotCenter?.hold.session;
   $('teach-target').disabled = robotCommandUnavailable || !canTeach();
   $('editor-teach-location').disabled = $('teach-target').disabled;
   $('editor-new-path').disabled = $('operation-new-path').disabled = !JOINTS.length || motion.paths.length >= MAX_ROBOT_PATHS;
@@ -959,7 +961,7 @@ function jointInput(event) {
  if(input.type==='number'&&event.type==='input')return;
  if(!robotJogAllowed()){input.value=motion.currentJoints[Number(input.dataset.joint)];return;}
  const i=Number(input.dataset.joint),joint=JOINTS[i],value=Number(input.value);
- stop();
+ prepareManualJog();
  if(!input.value.trim()||!Number.isFinite(value)||value<joint.min||value>joint.max){toast(`${joint.name}: enter a value within the joint limits.`,true);input.value=motion.currentJoints[i];return;}
  const q=[...motion.currentJoints];q[i]=value;setJoints(q);
 }
@@ -1369,7 +1371,13 @@ $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
-  robotCenter?.tick(now);
+  // Refresh enablement once per context transition, not on every animation frame.
+  // This also catches external dialog/busy-state changes while the panel is open.
+  if(robotCenter){
+    const gate=[robotJogAllowed(),playing,!!frameDraft,!!pathPickDraft,!!studies?.busy,$('robot-center').hidden,!!document.querySelector('dialog[open]')].join(':');
+    if(gate!==lastJogGate){lastJogGate=gate;updateSelectionCommands();}
+    robotCenter.tick(now);
+  }
   if (playing && program && !document.hidden) {
     // A hidden browser tab pauses the visual clock instead of skipping the program.
     const delta = Math.min((now - lastFrame) / 1000, 0.1);
@@ -1543,6 +1551,7 @@ function expandSceneTarget(target){
  }
 }
 function selectSceneTargets(targets,modifiers={}){
+ robotCenter?.stop('Selection changed');
  const next=updateSceneSelection(sceneSelections,targets,{toggle:!!(modifiers.ctrlKey||modifiers.metaKey),add:!!modifiers.shiftKey});
  if(!next.length){clearSelection();return;}
  if(next.length===1){
@@ -2499,6 +2508,7 @@ function openRobotCenter() {
   renderRobotCenter();renderLive();updateSelectionCommands();robotCenter?.sync(true);fitRobotCenter();
 }
 function robotJogAllowed(){return Boolean(JOINTS.length&&activePath.id&&!$('workspace').hidden&&!$('robot-center').hidden&&!studies?.busy&&!document.querySelector('dialog[open]')&&!frameDraft&&!pathPickDraft&&!playing);}
+function prepareManualJog(){stop();elapsed=0;activeTarget=null;pathEditor?.syncPlayback(null);renderTransport();}
 
 function fitRobotCenter() {
   const panel = $('robot-center');
@@ -2810,7 +2820,7 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
 }});
 pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
 const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
-robotCenter=new RobotCenterWorkspace({registry:commandRegistry,getContext:()=>({owner:locationOwner(),robot:motion,model:activeModel(),path:activePath,selected:selectedIds.size===1?selectedTarget():null,allowed:robotJogAllowed()}),open:openRobotCenter,fit:fitRobotCenter,activatePath:id=>selectRobot(motion,undefined,id),selectLocation:id=>selectTarget(id),beforeJog:()=>{stop();elapsed=0;activeTarget=null;pathEditor?.syncPlayback(null);renderTransport();},applyJoints:setJoints,persist,status:solverStatus,toast,onHoldChange:updateSelectionCommands});
+robotCenter=new RobotCenterWorkspace({registry:commandRegistry,getContext:()=>({owner:locationOwner(),robot:motion,model:activeModel(),path:activePath,selected:selectedIds.size===1?selectedTarget():null,allowed:robotJogAllowed()}),open:openRobotCenter,fit:fitRobotCenter,activatePath:id=>selectRobot(motion,undefined,id),selectLocation:id=>selectTarget(id),beforeJog:prepareManualJog,applyJoints:setJoints,persist,status:solverStatus,toast,onHoldChange:updateSelectionCommands});
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
 // their state changes, including async worker results and save lifecycle.

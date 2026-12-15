@@ -66,3 +66,8 @@
 #robot-center[data-jog-view=pendant] .center-joint-scale{display:none}
 #robot-center[data-jog-view=pendant] .center-cartesian-row{grid-template-columns:1fr 28px 1fr}
 #robot-center[data-jog-view=pendant] .center-simulation-label{display:none}
+
+#robot-center .floating-title #center-stop-jog{font-size:10px;padding:3px 6px;border:1px solid #8b4a41;border-radius:3px;white-space:nowrap;color:#ffb5a3}
+#robot-center .floating-title #center-stop-jog:not(:disabled){background:#552d2d}
+#robot-center .floating-title #center-stop-jog:disabled{opacity:.45}
+#robot-center[data-jog-view=pendant] .center-diagnostic-row{flex-wrap:wrap}

@@ -34,6 +34,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Professional Path Editor](PATH_EDITOR.md) provides multi-operation loading, configurable columns, validated spreadsheet-like cell edits, sampled trajectory location insertion, and contiguous selected-range playback. Existing Study and robot ownership, frame assignments and collision checks remain authoritative. Hosted UI acceptance is still separate.
 
+## PS-style UI/UX milestone 5
+
+[Robot Center and Teach Pendant](ROBOT_CENTER.md) adds a shared floating center/compact pendant, joint and six-axis Cartesian incremental or hold jogging, explicit jog reference systems, model-based limits and Jacobian diagnostics, and current-operation teaching. Simulated hold state is bounded and cancels on context changes; no hardware interface is present. Hosted pointer/keyboard acceptance remains outstanding.
+
 ## Architecture
 
 | Area | Entry points |
@@ -44,6 +48,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Robot Center and Teach Pendant | `src/robot-jog.js`, `src/robot-center-workspace.js`, `src/robot-center.css` |
 | Professional Path Editor | `src/path-editor-model.js`, `src/path-editor-workspace.js`, `src/path-editor.css`, `src/cycle-time.js` |
 | Object and Operation Viewers | `src/tree-viewers.js`, `src/tree-layout.js`, `src/tree-viewers.css` |
 | Graphic Viewer interactions | `src/viewport.js`, `src/picking.js`, `src/viewer-interactions.js`, `src/viewer-workspace.js`, `src/graphic-viewer.css` |

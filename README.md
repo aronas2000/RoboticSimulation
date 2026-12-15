@@ -83,3 +83,5 @@ See [Graphic Viewer navigation and selection](docs/GRAPHIC_VIEWER.md) for the PS
 See [Object and Operation Viewers](docs/TREE_VIEWERS.md) for persistent organizational hierarchies and their interaction/ownership contract.
 
 See [Professional Path Editor](docs/PATH_EDITOR.md) for multi-operation loading, column preferences, cell editing, path insertion and range playback.
+
+See [Robot Center and Teach Pendant](docs/ROBOT_CENTER.md) for coordinate-system jogging, hold behavior, diagnostics and location teaching.

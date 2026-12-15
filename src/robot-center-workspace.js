@@ -94,9 +94,10 @@ export class RobotCenterWorkspace{
  }
  keyDown(event){
   const button=this.direction(event),request=this.request(button);
-  if(this.prefs.mode!=='continuous'||!request||![' ','Enter'].includes(event.key))return;
+  if(!request||![' ','Enter'].includes(event.key))return;
+  if(event.repeat){event.preventDefault();event.stopPropagation();return;}
+  if(this.prefs.mode!=='continuous')return;
   event.preventDefault();event.stopPropagation();
-  if(event.repeat)return;
   this.suppressClickUntil=performance.now()+750;
   this.start(request,button,{key:event.key});
  }
@@ -134,6 +135,7 @@ export class RobotCenterWorkspace{
   const result=request.kind==='joint'?jointJog(c.model,c.robot.currentJoints,request.index,amount):
    solveJogTarget(c.robot,c.model,c.robot.currentJoints,cartesianJogTarget(c.robot,c.model,c.robot.currentJoints,this.prefs.reference,request.axis,amount),{limitJumps:this.prefs.limitJumps});
   if(result.changed)this.applyJoints(result.joints,false);
+  if(this.hold.session)this.status('Jogging · release to stop');
   return {...result,message:request.kind==='cartesian'?'IK solved · '+fmt(result.positionError*1000,3)+' mm residual':'Joint increment complete'};
  }
  absolute(pose){
@@ -182,7 +184,7 @@ export class RobotCenterWorkspace{
   }
   for(const button of this.panel.querySelectorAll('[data-jog-sign]'))button.disabled=!allowed;
   for(const input of this.panel.querySelectorAll('[data-joint],#tcp-inputs input,#apply-tcp,#active-tool,#active-base,#tool-length'))input.disabled=!allowed||!!this.hold.session;
-  this.registry.refresh();
+  this.registry.refresh();this.sync();
  }
  sync(force=false){
   if(this.panel.hidden)return;
@@ -208,13 +210,13 @@ export class RobotCenterWorkspace{
   $('center-coordinate-note').textContent='Jog axes: '+refLabels[this.prefs.reference]+' · TCP pose fields: '+frameDefinition(c.robot,'base',assignment.baseId).name;
   const key=JSON.stringify([c.owner.robotId,c.model,assignment,c.robot.toolLength,c.robot.frames?.tools,c.robot.currentJoints]);
   const now=performance.now();
-  if(!force&&key===this.diagnosticKey||!force&&now-this.lastDiagnostic<120)return;
+  if(!force&&(key===this.diagnosticKey||now-this.lastDiagnostic<120))return;
   this.diagnosticKey=key;this.lastDiagnostic=now;
   const config=jogConfiguration(c.robot,c.model);
   $('center-config-rank').textContent=config.metric.rank+' / '+Math.min(6,config.metric.activeDof)+' rank';
   $('center-config-ratio').textContent=config.metric.ratio===null?'—':config.metric.ratio.toExponential(2);
-  $('center-config-state').textContent=config.state==='regular'?'Regular':config.state==='near'?'Near singular':config.state==='singular'?'Singular':'Unavailable';
-  $('center-config-state').dataset.state=config.state==='regular'?'ok':config.state==='near'?'warning':'error';
+  $('center-config-state').textContent=config.state==='regular'?(config.fullPose?'Regular':'Limited DOF'):config.state==='near'?'Near singular':config.state==='singular'?'Singular':'Unavailable';
+  $('center-config-state').dataset.state=config.state==='regular'?(config.fullPose?'ok':'warning'):config.state==='near'?'warning':'error';
   $('center-config-turns').textContent=config.axes.filter(a=>a.turn!==null).map(a=>a.name+' '+a.sign+' / '+a.turn).join(' · ')||'No rotary axes';
  }
 }

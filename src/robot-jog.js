@@ -18,7 +18,7 @@ export function jointLimitState(model,joints){
  return model.joints.map((joint,i)=>{
   const value=joints[i],span=joint.max-joint.min,margin=Math.min(value-joint.min,joint.max-value);
   const threshold=Math.min(VERIFICATION_LIMITS.nearJointLimit,span*VERIFICATION_LIMITS.nearJointFraction);
-  return {name:joint.name,value,min:joint.min,max:joint.max,unit:joint.type==='prismatic'?'mm':'°',margin,fraction:Math.max(0,Math.min(1,(value-joint.min)/span)),
+  return {name:joint.name,value,min:joint.min,max:joint.max,unit:joint.type==='prismatic'?'mm':'°',margin,fraction:Number.isFinite(value)?Math.max(0,Math.min(1,(value-joint.min)/span)):0,
    state:!Number.isFinite(value)||margin<0?'invalid':margin<=1e-8?'limit':margin<=threshold?'near':'ok',ikLocked:!!joint.locked,
    turn:joint.type==='prismatic'?null:Math.floor((value+180)/360),sign:value<0?'−':value>0?'+':'0'};
  });
@@ -103,7 +103,7 @@ export function locationJogError(robot,model,target){
 // clock or changed ownership never catches up or replays missed increments.
 export class JogHold{
  constructor(){this.session=null;}
- begin(request,token,now){if(this.session)return false;this.session={request,token,last:now,moved:false};return true;}
+ begin(request,token,now){if(this.session||token===null||token===undefined||!Number.isFinite(now))return false;this.session={request,token,last:now,moved:false};return true;}
  tick(now,token,step){
   const session=this.session;if(!session)return null;
   if(token===null||token!==session.token||!Number.isFinite(now)||now<session.last||now-session.last>JOG_LIMITS.maxGapSeconds*1000)return this.end('Jog interrupted');
