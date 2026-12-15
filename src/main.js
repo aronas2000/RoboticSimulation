@@ -16,6 +16,7 @@ import { timingParameters, validateTiming, progressTime } from './timing.js';
 import { cycleTimeReport, stepTime, selectedPlaybackRange, jointSeries, cycleTimeCSV, samplePlayback } from './cycle-time.js';
 import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
+import { EQUIPMENT_CATEGORIES, MAX_EQUIPMENT_JOINTS, validateEquipment, validateEquipmentAssets, attachedEquipment, reparentEquipment } from './equipment.js';
 import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
 import { prepareCollisionScene, evaluateCollisionPose } from './collision.js';
 import { generateOlp, packageOlp, importOlpPair } from './kuka-olp.js';
@@ -135,6 +136,7 @@ function renderLive() {
     $('live-frame-label').textContent='Tool center point · No robot';
     viewport?.update([],0);
     viewport?.setBaseFrames(null);
+    syncAttachedEquipment();
     return;
   }
   motion.currentJoints.forEach((q, i) => {
@@ -156,6 +158,7 @@ function renderLive() {
   if (motion === project) viewport?.update(motion.currentJoints,tool);
   else viewport?.updateLibraryRobot(motion,true,tool);
   viewport?.setBaseFrames(motion,model,live.baseId,$('show-frames').checked && motion.visible!==false);
+  syncAttachedEquipment();
 }
 
 function setJoints(joints, save = true) {
@@ -1515,6 +1518,7 @@ function handleViewportPick(target, modifiers = {}) {
 
 function selectObject(id,path='') {
  const asset=project.geometry.find(a=>a.id===id);if(!asset)return;
+ if(asset.attachment)expandedRobots.add(asset.attachment.robotId);
  if(path && path!=='0'){
   expandedFiles.add(id);
   let parent=path;
@@ -1537,43 +1541,12 @@ function selectObject(id,path='') {
  $('link-properties').hidden = true;
  $('asset-properties').hidden=false;$('asset-name').value=asset.name;$('asset-units').value=asset.units;$('asset-up').value=asset.upAxis;
  ['x','y','z','a','b','c'].forEach((key,i)=>{$(`asset-${key}`).value=i<3?asset.position[i]:asset.rotation[i-3];});
+ renderEquipmentProperties(asset);
 }
-function renderObjects() {
- const filter=$('object-filter').value.trim().toLowerCase();
- const local = definition(project);
- const selectedRobot = selection?.kind === 'robot' ? selection : null;
- const selectedObject = selection?.kind === 'asset' ? selection : null;
- let html = '';
- for (const robot of studyRobots()) {
-   const id = robotId(robot);
-   const library = robot !== project;
-   const model = library ? resourceFor(robot).model : local;
-   const name = escape(library ? robot.name : model.name);
-   const indicators = library ? `v${robot.resourceVersion}` : `${model.joints.length} DOF`;
-   const hasLinks = library || model.visual === 'kuka-kr60-ha';
-   const links = hasLinks ? Array.from({ length: model.joints.length + 1 }, (_, link) => link) : [];
-   const matchingLinks = links.filter(link => filter && linkName(link).toLowerCase().includes(filter));
-   const matchesRobot = (library ? robot.name : model.name).toLowerCase().includes(filter);
-   if (!matchesRobot && !matchingLinks.length) continue;
-   const selected = selectedRobot?.id === id;
-   const componentSelected = selected && selectedRobot.link === undefined;
-   const expanded = expandedRobots.has(id) || matchingLinks.length > 0;
-   html += `<div class="object-row library-robot-row ${componentSelected ? 'active' : ''}" data-scene-robot="${escape(id)}">
-     ${hasLinks ? `<button type="button" class="disclosure" data-expand-robot aria-expanded="${expanded}" aria-label="Links of ${name}">${expanded ? '▾' : '▸'}</button>` : ''}
-     ${library ? `<input type="checkbox" data-robot-visible aria-label="Show ${name}"${robot.visible ? ' checked' : ''}>` : ''}
-     <button type="button" class="robot-row" data-select-robot aria-pressed="${componentSelected}">${icon('robot')}<span class="node-label">${name}</span><small>${indicators}</small></button>
-   </div>`;
-   if (!expanded) continue;
-   for (const link of matchesRobot ? links : matchingLinks) {
-     const linkSelected = selected && selectedRobot.link === link;
-     html += `<div class="object-row robot-link-row ${linkSelected ? 'active' : ''}" data-scene-robot="${escape(id)}" data-robot-link="${link}">
-       <button type="button" class="robot-row" aria-label="${linkName(link)} of ${name}" aria-pressed="${linkSelected}">${icon('cube')}<span class="node-label">${linkName(link)}</span></button>
-     </div>`;
-   }
- }
- for(const asset of project.geometry??[]) {
+function equipmentTreeMarkup(asset,selectedObject,filter,attached=false){
+ let html='';
   const entry=viewport?.assets.get(asset.id);const open=expandedFiles.has(asset.id)||filter;
-  html+=`<div class="object-file"><div class="object-row ${selectedObject?.id===asset.id&&!selectedObject.path?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.format.toUpperCase()}</small></div>`;
+  html+=`<div class="object-file ${attached?'attached-equipment-file':''}"><div class="object-row ${selectedObject?.id===asset.id&&!selectedObject.path?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.attachment?'Attached · ':''}${escape(asset.equipment?EQUIPMENT_CATEGORIES[asset.equipment.category]:(asset.format??'geometry').toUpperCase())}</small></div>`;
   if(open&&entry) {
    const descendants=new Set();
    for(const n of entry.nodes)if(n.object.isMesh){let path=n.path;while(path){descendants.add(path);path=path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';}}
@@ -1587,10 +1560,51 @@ function renderObjects() {
    }
   }
   html+='</div>';
+ return html;
+}
+
+
+function renderObjects() {
+ const filter=$('object-filter').value.trim().toLowerCase();
+ const local = definition(project);
+ const selectedRobot = selection?.kind === 'robot' ? selection : null;
+ const selectedObject = selection?.kind === 'asset' ? selection : null;
+ let html = '';
+ for (const robot of studyRobots()) {
+   const id = robotId(robot);
+   const library = robot !== project;
+   const model = library ? resourceFor(robot).model : local;
+   const name = escape(library ? robot.name : model.name);
+   const indicators = library ? `v${robot.resourceVersion}` : `${model.joints.length} DOF`;
+   const attachments=attachedEquipment(project,id);
+   const matchingAttachments=attachments.filter(asset=>!filter||asset.name.toLowerCase().includes(filter));
+   const hasLinks = library || model.visual === 'kuka-kr60-ha';
+   const links = hasLinks ? Array.from({ length: model.joints.length + 1 }, (_, link) => link) : [];
+   const matchingLinks = links.filter(link => filter && linkName(link).toLowerCase().includes(filter));
+   const matchesRobot = (library ? robot.name : model.name).toLowerCase().includes(filter);
+   if (!matchesRobot && !matchingLinks.length && !matchingAttachments.length) continue;
+   const selected = selectedRobot?.id === id;
+   const componentSelected = selected && selectedRobot.link === undefined;
+   const expanded = expandedRobots.has(id) || matchingLinks.length > 0 || Boolean(filter&&matchingAttachments.length);
+   html += `<div class="object-row library-robot-row ${componentSelected ? 'active' : ''}" data-scene-robot="${escape(id)}">
+     ${hasLinks || attachments.length ? `<button type="button" class="disclosure" data-expand-robot aria-expanded="${expanded}" aria-label="Links of ${name}">${expanded ? '▾' : '▸'}</button>` : ''}
+     ${library ? `<input type="checkbox" data-robot-visible aria-label="Show ${name}"${robot.visible ? ' checked' : ''}>` : ''}
+     <button type="button" class="robot-row" data-select-robot aria-pressed="${componentSelected}">${icon('robot')}<span class="node-label">${name}</span><small>${indicators}</small></button>
+   </div>`;
+   if (!expanded) continue;
+   for (const link of matchesRobot ? links : matchingLinks) {
+     const linkSelected = selected && selectedRobot.link === link;
+     html += `<div class="object-row robot-link-row ${linkSelected ? 'active' : ''}" data-scene-robot="${escape(id)}" data-robot-link="${link}">
+       <button type="button" class="robot-row" aria-label="${linkName(link)} of ${name}" aria-pressed="${linkSelected}">${icon('cube')}<span class="node-label">${linkName(link)}</span></button>
+     </div>`;
+   }
+   for(const asset of matchesRobot?attachments:matchingAttachments)html+=equipmentTreeMarkup(asset,selectedObject,filter,true);
  }
+ for(const asset of project.geometry??[])if(!asset.attachment)html+=equipmentTreeMarkup(asset,selectedObject,filter);
  if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
  $('object-tree').innerHTML=html;
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${activePath.targets.length} locations`;
+ $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.geometry?.filter(asset=>asset.attachment).length??0} attached · ${activePath.targets.length} locations`;
+ $('open-equipment').disabled=!eligibleEquipment().length;
 }
 async function replaceStudy(candidate) {
  candidate=upgradeStudyPaths(candidate,studies.store.resolveResource);
@@ -1605,6 +1619,7 @@ async function replaceStudy(candidate) {
   catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
+ viewport?.syncEquipment(new Map());
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
  cancelVerification();verificationCache.clear();verificationFailure=null;
  resetCollisionState();
@@ -1620,6 +1635,7 @@ async function replaceStudy(candidate) {
    if (loaded.some(result => result.status === 'rejected')) toast('Some library robot meshes could not be loaded. Reopen the Study to retry.', true);
  }
  $('project-name').value=project.name;$('tool-length').value=motion.toolLength;$('asset-properties').hidden=true;$('library-robot-properties').hidden=true;
+ syncAttachedEquipment();
  compile();renderLive();renderObjects();
  if (JOINTS.length) selectRobot(project);
  else if (robots.length) selectRobot(robots[0]);
@@ -1627,6 +1643,9 @@ async function replaceStudy(candidate) {
  viewport?.resize();setView('iso');
 }
 async function applyMechanism(model) {
+ if(attachedEquipment(project,project.mechanismId).length)throw Error('Detach the equipment from the current mechanism before replacing it.');
+ const source=project.geometry.find(asset=>asset.id===model.assetId);
+ if(source?.attachment||source?.equipment)throw Error('Remove equipment modeling before using this geometry as the Study mechanism.');
  const reference=collisionSetReference(project,'robot',project.mechanismId)||collisionSetReference(project,'asset',model.assetId);
  if(reference)throw Error('Remove the reference in collision set “'+reference.name+'” before replacing or binding the mechanism.');
  stop();
@@ -1855,6 +1874,7 @@ function setObjectVisibility(target, visible) {
     const robot = robotFor(target.id);
     robot.visible = visible;
     viewport?.updateLibraryRobot(robot, motion === robot);
+    syncAttachedEquipment();
   } else {
     const asset = project.geometry.find(entry => entry.id === target.id);
     if (target.path) {
@@ -1894,10 +1914,12 @@ function showSelectionActions(target, event) {
   if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
   if (target.kind === 'robot') {
     actions.push(['Open Robot Center', openRobotCenter]);
+    if(eligibleEquipment().length)actions.push(['Equipment manager',()=>openEquipmentManager()]);
     if (!$('teach-target').disabled) actions.push(['Teach location', () => $('teach-target').click()]);
     if (target.link !== undefined) actions.push(['Select parent robot', () => selectRobot(robotFor(target.id))]);
   }
   const object = target.kind === 'robot' ? robotFor(target.id) : project.geometry.find(asset => asset.id === target.id);
+  if(target.kind==='asset'&&object?.id!==project.robot?.assetId)actions.push(['Model / attach equipment',()=>openEquipmentManager(object.id)]);
   const canHide = target.kind === 'asset' || (object !== project && target.link === undefined);
   if (canHide && object) {
     const visible = target.path ? !object.hiddenNodes.includes(target.path) : object.visible;
@@ -1987,6 +2009,7 @@ $('library-robot-form').onsubmit=event=>{
  renderLive();
 };
 $('remove-library-robot').onclick=()=>{
+ if(attachedEquipment(project,robotId(motion)).length){toast('Detach this robot’s equipment before removing it.',true);return;}
  const reference=collisionSetReference(project,'robot',robotId(motion));
  if(reference){toast('Robot is referenced by collision set “'+reference.name+'”. Remove the reference first.',true);return;}
  if (motion === project || !window.confirm(`Remove “${motion.name}” and its motion targets from this Study?`)) return;
@@ -2011,9 +2034,11 @@ $('remove-library-robot').onclick=()=>{
 };
 $('asset-apply').onclick=()=>{
  const asset=selection?.kind==='asset'&&project.geometry.find(a=>a.id===selection.id);if(!asset)return;
- const pose=['x','y','z','a','b','c'].map(key=>Number($(`asset-${key}`).value));
- if(pose.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8)){toast('Enter finite placement coordinates.',true);return;}
+ const raw=['x','y','z','a','b','c'].map(key=>$(`asset-${key}`).value),pose=raw.map(Number);
+ if(raw.some(value=>!value.trim())||pose.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8)){toast('Enter finite placement coordinates.',true);return;}
  if(project.robot?.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
+ if(asset.equipment?.joints.length&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Remove equipment joints before changing source units or up axis.',true);return;}
+ stop();
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
  if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,toolArgument(project,activeAssignment(project).toolId),motion===project);compile();renderLive();}
  viewport?.placeAsset(asset.id);renderObjects();renderPickReference();persist();
@@ -2021,11 +2046,197 @@ $('asset-apply').onclick=()=>{
 $('asset-remove').onclick=async()=>{
  const id=selection?.kind==='asset'&&selection.id;if(!id)return;
  if(project.robot?.assetId===id){toast('Load another robot before removing the active mechanism geometry.',true);return;}
+ if(project.geometry.find(asset=>asset.id===id)?.attachment){toast('Detach this equipment before removing its geometry.',true);return;}
  const reference=collisionSetReference(project,'asset',id);if(reference){toast('Equipment is referenced by collision set “'+reference.name+'”. Remove the reference first.',true);return;}
  dropPickReference('asset', id);
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);clearSelection();persist();
 };
 bindRibbonTabs();
+
+// Physical equipment instances retain their original asset IDs and mesh paths.
+function robotDisplayName(robot){return robot===project?definition(project).name:robot.name;}
+function equipmentFlange(id){
+ const robot=robotFor(id);
+ return robot?fk(robot.currentJoints,0,modelFor(robot)).flange:null;
+}
+function syncAttachedEquipment(){
+ if(!viewport)return;
+ const parents=new Map();
+ for(const asset of project.geometry??[]){
+  const id=asset.attachment?.robotId;
+  if(!id||parents.has(id))continue;
+  const robot=robotFor(id);
+  if(robot)parents.set(id,{flange:equipmentFlange(id),visible:robot.visible!==false});
+ }
+ viewport.syncEquipment(parents);
+}
+function eligibleEquipment(){
+ return (project.geometry??[]).filter(asset=>asset.id!==project.robot?.assetId);
+}
+function equipmentAsset(){
+ return eligibleEquipment().find(asset=>asset.id===$('equipment-asset').value);
+}
+function equipmentDefaults(asset){return asset.equipment??{category:'equipment',joints:[]};}
+function equipmentError(message){
+ $('equipment-error').textContent=message;$('equipment-error').hidden=false;
+}
+function commitEquipment(asset,next){
+ const validated=validateEquipmentAssets([next],project)[0];
+ stop();
+ Object.assign(asset,validated);
+ if(!validated.attachment)delete asset.attachment;
+ if(!validated.equipment)delete asset.equipment;
+ if(asset.attachment)expandedRobots.add(asset.attachment.robotId);
+ syncAttachedEquipment();
+ viewport?.placeAsset(asset.id);
+ persist();
+ renderObjects();
+ if(selection?.kind==='asset'&&selection.id===asset.id)selectObject(asset.id,selection.path);
+ renderKrlPreview();
+}
+function renderEquipmentProperties(asset){
+ const eligible=asset.id!==project.robot?.assetId;
+ $('asset-equipment').hidden=!eligible;
+ const owner=asset.attachment&&robotFor(asset.attachment.robotId);
+ $('asset-placement-note').textContent=owner?'Placement: mm / degrees, relative to '+robotDisplayName(owner)+' flange':'Placement: mm / degrees, relative to WORLD';
+ $('asset-equipment-kind').textContent=asset.equipment?EQUIPMENT_CATEGORIES[asset.equipment.category]:'Unclassified geometry';
+ $('asset-equipment-owner').textContent=owner?robotDisplayName(owner)+' · flange':'WORLD / unattached';
+ $('asset-equipment-detach').disabled=!owner;
+ const joints=asset.equipment?.joints??[];
+ $('asset-equipment-jogs').replaceChildren(...joints.map(joint=>{
+  const label=document.createElement('label'),input=document.createElement('input');
+  label.textContent=joint.name+' ('+(joint.type==='prismatic'?'mm':'°')+')';
+  input.type='number';input.step='any';input.min=joint.min;input.max=joint.max;input.value=joint.value;
+  input.dataset.equipmentJog=joint.id;input.setAttribute('aria-label',joint.name+' position');
+  label.append(input);return label;
+ }));
+ $('asset-equipment-reset').hidden=!joints.length;
+ $('asset-equipment-warning').textContent=viewport?.assets.get(asset.id)?.equipmentMissing?.length?'Missing component or flange binding: '+viewport.assets.get(asset.id).equipmentMissing.join(', '):'';
+}
+$('asset-equipment-edit').onclick=()=>openEquipmentManager(selection?.kind==='asset'?selection.id:undefined);
+$('asset-equipment-detach').onclick=()=>{
+ const asset=selection?.kind==='asset'&&eligibleEquipment().find(asset=>asset.id===selection.id);
+ if(!asset?.attachment)return;
+ try{commitEquipment(asset,reparentEquipment(asset,null,equipmentFlange));toast('Equipment detached; current world placement preserved.');}
+ catch(error){toast(error.message,true);}
+};
+$('asset-equipment-jogs').onchange=event=>{
+ const asset=selection?.kind==='asset'&&eligibleEquipment().find(asset=>asset.id===selection.id);
+ const jointId=event.target.dataset.equipmentJog;
+ if(!asset?.equipment||!jointId)return;
+ const raw=event.target.value;
+ try{
+  if(!raw.trim())throw Error('Enter an equipment joint value.');
+  const equipment=structuredClone(asset.equipment);
+  equipment.joints.find(joint=>joint.id===jointId).value=Number(raw);
+  commitEquipment(asset,{...asset,equipment:validateEquipment(equipment)});
+ }catch(error){toast(error.message,true);renderEquipmentProperties(asset);}
+};
+$('asset-equipment-reset').onclick=()=>{
+ const asset=selection?.kind==='asset'&&eligibleEquipment().find(asset=>asset.id===selection.id);
+ if(asset?.equipment)commitEquipment(asset,{...asset,equipment:{...asset.equipment,joints:asset.equipment.joints.map(joint=>({...joint,value:0}))}});
+};
+
+function renderEquipmentJoint(id=''){
+ const asset=equipmentAsset(),joints=asset?.equipment?.joints??[];
+ const joint=joints.find(item=>item.id===id);
+ const select=$('equipment-joint');
+ select.replaceChildren(new Option('New moving component',''),...joints.map(item=>new Option(item.name,item.id)));
+ select.value=joint?.id??'';
+ const nodes=viewport?.assets.get(asset?.id)?.nodes??[];
+ const usable=nodes.filter(node=>node.path!=='0'&&nodes.some(candidate=>candidate.object.isMesh&&(candidate.path===node.path||candidate.path.startsWith(node.path+'/'))));
+ const component=$('equipment-component');
+ component.replaceChildren(new Option('Select a component',''),...usable.map(node=>new Option(node.name+' ['+node.path+']',node.path)));
+ if(joint&&!usable.some(node=>node.path===joint.path))component.add(new Option('Unavailable component ['+joint.path+']',joint.path));
+ component.value=joint?.path??'';
+ $('equipment-joint-name').value=joint?.name??'';
+ $('equipment-joint-type').value=joint?.type??'prismatic';
+ ['x','y','z'].forEach((key,index)=>{
+  $('equipment-axis-'+key).value=joint?.axis[index]??(index===0?1:0);
+  $('equipment-pivot-'+key).value=joint?.pivot[index]??0;
+ });
+ $('equipment-min').value=joint?.min??0;$('equipment-max').value=joint?.max??50;$('equipment-value').value=joint?.value??0;
+ $('equipment-joint-delete').disabled=!joint;
+ $('equipment-joint-save').disabled=!asset||!viewport||(!joint&&joints.length>=MAX_EQUIPMENT_JOINTS);
+ $('equipment-joint-note').textContent=joints.length+' / '+MAX_EQUIPMENT_JOINTS+' component joints · '+($('equipment-joint-type').value==='prismatic'?'limits / position in mm':'limits / position in degrees');
+ $('equipment-error').hidden=true;
+}
+function renderEquipmentManager(id='',jointId=''){
+ const assets=eligibleEquipment(),asset=assets.find(item=>item.id===id)??assets[0];
+ $('equipment-asset').replaceChildren(...assets.map(item=>new Option(item.name+(item.attachment?' (attached)':''),item.id)));
+ $('equipment-asset').value=asset?.id??'';
+ $('equipment-category').replaceChildren(...Object.entries(EQUIPMENT_CATEGORIES).map(([key,label])=>new Option(label,key)));
+ $('equipment-category').value=asset?equipmentDefaults(asset).category:'equipment';
+ $('equipment-owner').replaceChildren(new Option('WORLD / unattached',''),...studyRobots().map(robot=>new Option(robotDisplayName(robot)+' · flange',robotId(robot))));
+ $('equipment-owner').value=asset?.attachment?.robotId??'';
+ $('equipment-attach-mode').value='preserve';
+ const owner=asset?.attachment&&robotFor(asset.attachment.robotId);
+ $('equipment-current').textContent=asset?'Current parent: '+(owner?robotDisplayName(owner)+' flange':'WORLD')+' · XYZ '+asset.position.map(value=>fixed(value,2)).join(', ')+' mm':'No eligible geometry';
+ $('equipment-save').disabled=!asset;
+ $('equipment-detach').disabled=!owner;
+ $('equipment-clear-model').disabled=!asset?.equipment;
+ renderEquipmentJoint(jointId);
+}
+function openEquipmentManager(id){
+ if(!eligibleEquipment().length){toast('Import JT, GLB or STL equipment, or insert equipment from Global Libraries first.',true);return;}
+ stop();
+ const initial=id??(selection?.kind==='asset'?selection.id:attachedEquipment(project,robotId(motion))[0]?.id);
+ renderEquipmentManager(initial);
+ $('equipment-dialog').showModal();
+}
+$('open-equipment').onclick=()=>openEquipmentManager();
+$('equipment-close').onclick=()=>$('equipment-dialog').close();
+$('equipment-asset').onchange=event=>renderEquipmentManager(event.target.value);
+$('equipment-joint').onchange=event=>renderEquipmentJoint(event.target.value);
+$('equipment-joint-type').onchange=()=>{
+ const count=equipmentAsset()?.equipment?.joints.length??0;
+ $('equipment-joint-note').textContent=count+' / '+MAX_EQUIPMENT_JOINTS+' component joints · '+($('equipment-joint-type').value==='prismatic'?'limits / position in mm':'limits / position in degrees');
+};
+$('equipment-form').onsubmit=event=>{
+ event.preventDefault();
+ const asset=equipmentAsset();if(!asset)return;
+ try{
+  const parent=$('equipment-owner').value||null,snap=Boolean(parent&&$('equipment-attach-mode').value==='snap');
+  const next=parent!==(asset.attachment?.robotId??null)||snap?reparentEquipment(asset,parent,equipmentFlange,{snap}):{...asset};
+  next.equipment=validateEquipment({...equipmentDefaults(asset),category:$('equipment-category').value});
+  commitEquipment(asset,next);
+  renderEquipmentManager(asset.id);
+  toast(parent?'Equipment attached to robot flange.':'Equipment saved in world coordinates.');
+ }catch(error){equipmentError(error.message);}
+};
+$('equipment-detach').onclick=()=>{
+ const asset=equipmentAsset();if(!asset?.attachment)return;
+ try{commitEquipment(asset,reparentEquipment(asset,null,equipmentFlange));renderEquipmentManager(asset.id);toast('Equipment detached; world placement preserved.');}
+ catch(error){equipmentError(error.message);}
+};
+$('equipment-clear-model').onclick=()=>{
+ const asset=equipmentAsset();if(!asset?.equipment)return;
+ if(!window.confirm('Remove equipment classification and all component joints? Geometry and flange attachment are preserved.'))return;
+ const next={...asset};delete next.equipment;
+ commitEquipment(asset,next);renderEquipmentManager(asset.id);
+};
+$('equipment-joint-form').onsubmit=event=>{
+ event.preventDefault();const asset=equipmentAsset();if(!asset)return;
+ try{
+  const path=$('equipment-component').value;
+  const nodes=viewport?.assets.get(asset.id)?.nodes??[];
+  if(!path||!nodes.some(node=>node.object.isMesh&&(node.path===path||node.path.startsWith(path+'/')))||!nodes.some(node=>node.path===path))throw Error('Choose a loaded component with mesh geometry.');
+  const number=id=>{const raw=$(id).value;if(!raw.trim())throw Error('Enter all joint coordinates and limits.');return Number(raw);};
+  const id=$('equipment-joint').value||crypto.randomUUID();
+  const joint={id,name:$('equipment-joint-name').value,path,type:$('equipment-joint-type').value,
+   axis:['x','y','z'].map(key=>number('equipment-axis-'+key)),pivot:['x','y','z'].map(key=>number('equipment-pivot-'+key)),
+   min:number('equipment-min'),max:number('equipment-max'),value:number('equipment-value')};
+  const equipment=structuredClone(equipmentDefaults(asset));
+  equipment.joints=[...equipment.joints.filter(item=>item.id!==id),joint];
+  commitEquipment(asset,{...asset,equipment:validateEquipment(equipment)});
+  renderEquipmentManager(asset.id,id);toast('Equipment joint saved.');
+ }catch(error){equipmentError(error.message);}
+};
+$('equipment-joint-delete').onclick=()=>{
+ const asset=equipmentAsset(),id=$('equipment-joint').value;if(!asset?.equipment||!id)return;
+ try{commitEquipment(asset,{...asset,equipment:{...asset.equipment,joints:asset.equipment.joints.filter(joint=>joint.id!==id)}});renderEquipmentManager(asset.id);}
+ catch(error){equipmentError(error.message);}
+};
 
 function enabledCollisionSets(){return (project.collisionSets??[]).filter(set=>set.enabled);}
 const collisionLabels={clear:'Bounds clear',clearance:'Clearance warning',overlap:'Potential collision',incomplete:'Incomplete',unchecked:'Not checked'};
@@ -2035,10 +2246,11 @@ function collisionFingerprint(){
     verificationKey(),verificationFingerprint(verificationInput()),
     project.collisionSets??[],
     studyRobots().map(robot=>[robotId(robot),robot.name,modelFor(robot),robot===motion?null:robot.currentJoints]),
-    project.geometry.map(asset=>[asset.id,asset.name,asset.assetRef,asset.units,asset.upAxis,asset.position,asset.rotation])
+    project.geometry.map(asset=>[asset.id,asset.name,asset.assetRef,asset.units,asset.upAxis,asset.position,asset.rotation,asset.attachment,asset.equipment])
   ]);
 }
 function captureCollision(){
+  syncAttachedEquipment();
   return captureCollisionScene(viewport,project,robotId(motion),new Map(studyRobots().map(robot=>[robotId(robot),modelFor(robot)])));
 }
 function cancelCollisionJob(){const job=collisionJob;collisionJob=null;job?.worker?.terminate();}
@@ -2213,7 +2425,7 @@ function collisionMemberOptions(){
   let count=0;
   for(const asset of project.geometry){
     if(project.robot?.assetId===asset.id)continue;
-    options.push({selector:{kind:'asset',id:asset.id},label:asset.name+' (entire object)'});
+    options.push({selector:{kind:'asset',id:asset.id},label:asset.name+(asset.attachment?' (attached equipment)':' (entire object)')});
     for(const node of viewport?.assets.get(asset.id)?.nodes??[]){
       if(count>=1200)break;
       if(node.path==='0'||(!node.mesh&&!node.children))continue;
@@ -2251,7 +2463,7 @@ $('collision-close').onclick=()=>$('collision-manager').close();
 function presetCollision(mode){
   if(!robotId(motion))return collisionEditorError('Activate a robot first.');
   const id=robotId(motion);
-  const a=[{kind:'robot',id}],b=mode==='self'?a:[...studyRobots().filter(robot=>robotId(robot)!==id).map(robot=>({kind:'robot',id:robotId(robot)})),...project.geometry.filter(asset=>asset.id!==project.robot?.assetId).map(asset=>({kind:'asset',id:asset.id}))];
+  const a=[{kind:'robot',id}],b=mode==='self'?a:[...studyRobots().filter(robot=>robotId(robot)!==id).map(robot=>({kind:'robot',id:robotId(robot)})),...project.geometry.filter(asset=>asset.id!==project.robot?.assetId&&!asset.attachment).map(asset=>({kind:'asset',id:asset.id}))];
   if(!b.length)return collisionEditorError('No other equipment or robot is available.');
   if(b.length>64)return collisionEditorError('Select at most 64 members per group.');
   for(const [key,group] of [['a',a],['b',b]]){
