@@ -269,3 +269,26 @@
 #asset-equipment-jogs{display:grid;gap:5px}
 #asset-equipment-jogs label{display:grid;grid-template-columns:minmax(0,1fr) 75px;gap:5px;align-items:center}
 #asset-equipment-warning{color:#f6c453;overflow-wrap:anywhere}
+
+
+/* Modeless geometry-based frame construction */
+.frame-builder{position:absolute;right:8px;bottom:8px;z-index:6;width:min(325px,calc(100% - 16px));max-height:calc(100% - 68px);overflow:auto;background:var(--graphite,#20262e);color:inherit;border:1px solid var(--border,#475467);box-shadow:0 5px 20px #0005;border-radius:3px;font-size:11px}
+.frame-builder header{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-bottom:1px solid var(--border)}
+.frame-builder header button{padding:1px 6px;font-size:16px}
+.frame-builder form{padding:7px;display:grid;gap:6px}
+.frame-builder form>label,.frame-builder-fields label{display:flex;align-items:center;gap:6px}
+.frame-builder form>label input,.frame-builder form>label select,.frame-builder-fields select{flex:1;min-width:0;background:var(--graphite,#20262e);color:inherit;border:1px solid var(--border);padding:4px}
+.frame-builder-fields{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.frame-builder-note{color:var(--muted,#a2acb9);margin:0;line-height:1.4}
+#frame-builder-instruction{margin:0;line-height:1.4}
+#frame-builder-points{display:grid;gap:4px}
+.frame-point{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:5px;background:transparent;color:inherit;border:1px solid var(--border);border-radius:2px}
+.frame-point.active{border-color:var(--cyan,#00b8d4)}
+.frame-point small{font-variant-numeric:tabular-nums;color:var(--muted,#a2acb9)}
+.frame-builder-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.frame-builder-actions .button{font-size:11px;padding:4px 6px}
+.frame-builder-actions label{display:flex;align-items:center;gap:4px}
+.frame-builder-readout{display:grid;gap:4px;border-block:1px solid var(--border);padding:5px 0}
+.frame-builder-readout small{color:var(--muted,#a2acb9)}
+.frame-builder-readout output{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#frame-builder-error{color:#ff727c;margin:0;line-height:1.35}

@@ -123,6 +123,8 @@ export class Viewport {
     this.baseFrames.visible=false;
     this.scene.add(this.baseFrames);
     this.baseHelpers=new Map();
+    this.frameConstruction=new THREE.Group();this.scene.add(this.frameConstruction);
+    this.framePickMode=false;
     this.previewPickMarker = this.createPickMarker('#00d8ff', 4);
     this.committedPickMarker = this.createPickMarker('#ff8c46', 3);
     this.orange = material('#ff5500', 0.28, 0.35);
@@ -171,7 +173,7 @@ export class Viewport {
         const start = rightStart;
         rightStart = null;
         if (start && !panning && Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 4) {
-          const target = this.pickAt(event, true);
+          const target = this.pickAt(event, true, true);
           if (target) this.onContextPick?.(target, event);
         }
         return;
@@ -189,7 +191,7 @@ export class Viewport {
     this.scene.updateMatrixWorld();
     this.camera.updateMatrixWorld();
     this.pickRay.setFromCamera(this.pointer, this.camera);
-    if (includeLocations && this.markers.visible) {
+    if (includeLocations && this.markers.visible && !this.framePickMode) {
       const marker = this.pickRay.intersectObjects(this.markers.children).find(hit => hit.object.visible);
       if (marker) return marker.object.userData.location;
     }
@@ -233,15 +235,48 @@ export class Viewport {
     return { anchor, local: frame.worldToLocal(point).toArray(), intent, ...feature };
   }
 
+  pickReferenceObject(reference) {
+    if (!reference?.anchor) return;
+    const {anchor}=reference;
+    let object=this.objectForPick(anchor);
+    if(anchor.meshPath)for(const index of anchor.meshPath.split('/'))object=object?.children[Number(index)];
+    return object;
+  }
+
   pickWorldPoint(reference, visibleOnly = false) {
-    if (!reference) return;
-    const { anchor, local } = reference;
-    let object = this.objectForPick(anchor);
-    if (anchor.meshPath) {
-      for (const index of anchor.meshPath.split('/')) object = object?.children[Number(index)];
+    const object=this.pickReferenceObject(reference);
+    if(!object||(visibleOnly&&!visibleInScene(object)))return;
+    return object.localToWorld(new THREE.Vector3(...reference.local));
+  }
+
+  captureFramePoint(reference) {
+    const object=this.pickReferenceObject(reference);
+    if(!object||!visibleInScene(object))throw Error('Pick a visible geometry point.');
+    object.updateWorldMatrix(true,false);
+    return {point:this.pickWorldPoint(reference).toArray(),matrix:object.matrixWorld.toArray()};
+  }
+
+  showFrameConstruction(points=[],world=null,size=.18) {
+    this.clearGroup(this.frameConstruction);
+    const colors=['#ffb14e','#ff5858','#58dc83'];
+    points.forEach((point,index)=>{
+      if(!point)return;
+      const marker=new THREE.Mesh(new THREE.SphereGeometry(Math.max(.001,size*.035),12,8),new THREE.MeshBasicMaterial({color:colors[index],depthTest:false,depthWrite:false}));
+      marker.position.fromArray(point);marker.renderOrder=7;marker.raycast=()=>{};
+      this.frameConstruction.add(marker);
+    });
+    for(let index=1;index<points.length;index++){
+      if(!points[0]||!points[index])continue;
+      const geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...points[0]),new THREE.Vector3(...points[index])]);
+      const line=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:colors[index],depthTest:false,depthWrite:false}));
+      line.renderOrder=6;line.raycast=()=>{};this.frameConstruction.add(line);
     }
-    if (!object || (visibleOnly && !visibleInScene(object))) return;
-    return object.localToWorld(new THREE.Vector3(...local));
+    if(world){
+      const axes=new THREE.AxesHelper(size);
+      axes.matrixAutoUpdate=false;axes.matrix.copy(world);axes.matrixWorldNeedsUpdate=true;
+      axes.material.depthTest=false;axes.material.depthWrite=false;axes.renderOrder=8;axes.raycast=()=>{};
+      this.frameConstruction.add(axes);
+    }
   }
 
   clearPickPreview() {

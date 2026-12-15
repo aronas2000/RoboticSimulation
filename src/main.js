@@ -23,7 +23,8 @@ import { generateOlp, packageOlp, importOlpPair } from './kuka-olp.js';
 import { OLP_PROFILES, defaultOlpSettings, validateOlpSettings, validateOlpLocation, parseOlpActions, formatOlpActions } from './olp-settings.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
-import { frameSettings, frameOptions, frameDefinition, activeAssignment, locationAssignment, toolArgument, baseWorldMatrix, tcpInBase, validateFrameConfig, validateFrameAssignment, upsertFrame, deleteFrame } from './frames.js';
+import { frameSettings, frameOptions, frameDefinition, activeAssignment, locationAssignment, toolArgument, baseWorldMatrix, tcpInBase, validateFrameConfig, validateFrameAssignment, upsertFrame, deleteFrame, rootMatrix } from './frames.js';
+import { FRAME_METHODS, requiredFramePoints, buildWorldFrame, ownedFramePose } from './frame-construction.js';
 import { selectLocations, selectedLocations, moveLocations, reverseLocations, insertionIndex, copyLocations, batchLocations, transformLocations, CommandHistory } from './path-editing.js';
 import { bindRibbonTabs, trackDrag, WorkspaceLayout } from './workspace-layout.js';
 
@@ -57,6 +58,7 @@ let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
 const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
 let selection = null;
+let frameDraft=null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
 let selectedId = null;
@@ -124,6 +126,7 @@ function renderFrameControls() {
     select.disabled=!JOINTS.length;
   }
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
+  $('open-frame-builder').disabled=!JOINTS.length||!viewport;
   $('tool-length').disabled=!JOINTS.length;
   $('tool-length').value=motion.toolLength;
   const names=frameNames(active);
@@ -299,6 +302,7 @@ function updateSimulationCommands(){
   if(!available)$('simulation-pause-collision').checked=false;
 }
 function playSelectedLocation(id=selectedId){
+  if(frameDraft){toast('Finish or cancel frame construction before playback.',true);return;}
   const range=program&&selectedPlaybackRange(program,id);
   if(!range)return;
   stop();playbackRange=range;
@@ -904,6 +908,7 @@ function updateSelectionCommands() {
   updateSimulationCommands();
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
+  $('open-frame-builder').disabled=!JOINTS.length||!viewport;
 }
 
 function canTeach() {
@@ -1192,6 +1197,7 @@ $('tool-length').addEventListener('change', event => {
 });
 
 function togglePlayback() {
+  if(frameDraft){toast('Finish or cancel frame construction before playback.',true);return;}
   if (!program?.segments.length) return;
   if (playing) { pauseSimulation(); return; }
   const end=playbackRange?.end??program.duration;
@@ -1299,6 +1305,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Delete' && !editingText && selection?.kind === 'location') { event.preventDefault(); deleteLocations(); return; }
   if (event.key === 'Escape') {
+    if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
     if ($('selection-actions').matches(':popover-open')) return;
     clearSelection();
     return;
@@ -1339,6 +1346,7 @@ function animate(now) {
       collisionLastCheck=now;
       if(playing&&$('simulation-pause-collision').checked)checkSimulationCollision();else checkLiveCollision();
     }
+    checkFrameConstructionContext();
     viewport?.render();
     if (project.pickReference) renderReferenceCoordinates();
   }
@@ -1454,6 +1462,7 @@ function clearSelection() {
 }
 
 function selectRobot(robot, link, pathId) {
+  if(frameDraft&&frameDraft.owner!==robot)closeFrameBuilder();
   $('location-properties').hidden = $('location-batch-form').hidden = true;
   if (selection?.kind === 'location') selection = null;
   resetLocationSelection();
@@ -1499,6 +1508,7 @@ function selectRobot(robot, link, pathId) {
 }
 
 function handleViewportPick(target, modifiers = {}) {
+  if(frameDraft){captureFrameReference(target?.reference);return;}
   if (!target) return clearSelection();
   if (target.kind === 'location') {
     if (isCurrentLocation(target)) selectTarget(target.id, true, modifiers);
@@ -1607,6 +1617,7 @@ function renderObjects() {
  $('open-equipment').disabled=!eligibleEquipment().length;
 }
 async function replaceStudy(candidate) {
+ closeFrameBuilder();
  candidate=upgradeStudyPaths(candidate,studies.store.resolveResource);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
@@ -1901,6 +1912,7 @@ function showLocationActions(id, event, anchor) {
 }
 
 function showSelectionActions(target, event) {
+  if(frameDraft)return;
   const anchor = event.target.getBoundingClientRect();
   if (target.kind === 'location') {
     if (!isCurrentLocation(target)) return;
@@ -1912,6 +1924,7 @@ function showSelectionActions(target, event) {
   handleViewportPick(target);
   const actions = [];
   if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
+  if(JOINTS.length&&viewport)actions.push(['Construct TCP / base frame',()=>openFrameBuilder({kind:target.kind==='asset'?'base':'tool',reference:target.reference})]);
   if (target.kind === 'robot') {
     actions.push(['Open Robot Center', openRobotCenter]);
     if(eligibleEquipment().length)actions.push(['Equipment manager',()=>openEquipmentManager()]);
@@ -2546,6 +2559,7 @@ function frameError(error) {
 }
 function openFrameManager() {
   if(!JOINTS.length)return;
+  closeFrameBuilder();
   stop();
   $('frame-manager-robot').textContent=robotName();
   renderFrameEditor();
@@ -2553,6 +2567,188 @@ function openFrameManager() {
 }
 $('open-frame-manager').onclick=$('center-frame-manager').onclick=openFrameManager;
 $('frame-kind').onchange=()=>renderFrameEditor();
+$('frame-construct').onclick=()=>{
+ const kind=$('frame-kind').value,id=$('frame-record').value,name=$('frame-name').value;
+ $('frame-manager').close();openFrameBuilder({kind,id,name});
+};
+$('open-frame-builder').onclick=()=>openFrameBuilder();
+
+// Captures are explicit WORLD snapshots; do not activate picked robots or
+// persist intermediate point selections. Saved frames use existing ownership.
+function constructionContext(){
+ return JSON.stringify([
+   project.worldFrameId,robotId(motion),activeModel(),motion.currentJoints,motion.toolLength,motion.frames??null,
+   studyRobots().map(robot=>[robotId(robot),robot.currentJoints,robot.pose??null,robot.resourceVersion??null]),
+   project.geometry.map(asset=>[asset.id,asset.assetRef,asset.position,asset.rotation,asset.units,asset.upAxis,asset.attachment,asset.equipment])
+ ]);
+}
+function frameParent(kind){
+ return kind==='tool'?forward(motion.currentJoints,0).flange:rootMatrix(activeModel());
+}
+function closeFrameBuilder(){
+ if(!frameDraft)return;
+ frameDraft=null;$('frame-builder').hidden=true;
+ if(viewport){viewport.framePickMode=false;viewport.showFrameConstruction();}
+}
+function frameBuilderError(message){
+ $('frame-builder-error').textContent=message;$('frame-builder-error').hidden=false;
+ $('frame-builder-save').disabled=true;
+}
+function refreshFrameConstructionContext(next){
+ const current=$('frame-builder-method').value==='current';
+ frameDraft.points=[];frameDraft.captureIndex=current?null:0;frameDraft.context=next;
+ renderFrameBuilder();
+ if(current){
+  $('frame-builder-instruction').textContent='Current TCP updated. Review the refreshed preview before saving.';
+ }else frameBuilderError('Robot or equipment placement changed. Capture points again.');
+}
+function checkFrameConstructionContext(){
+ if(!frameDraft)return;
+ if(frameDraft.owner!==motion||!activePath.id){closeFrameBuilder();return;}
+ // Check at most 5 Hz while modeless; save/capture always checks immediately.
+ const now=performance.now();
+ if(now-frameDraft.lastContextCheck<200)return;
+ frameDraft.lastContextCheck=now;
+ const next=constructionContext();
+ if(frameDraft.context!==next)refreshFrameConstructionContext(next);
+}
+function ensureFrameContext(){
+ if(!frameDraft)return false;
+ if(frameDraft.owner!==motion||!activePath.id){closeFrameBuilder();return false;}
+ const next=constructionContext();
+ if(next!==frameDraft.context){
+  refreshFrameConstructionContext(next);
+  // Do not commit a pose the user has not yet reviewed.
+  return false;
+ }
+ return true;
+}
+function openFrameBuilder({kind='tool',id='',name='',reference}={}){
+ if(!viewport||!JOINTS.length||!activePath.id){toast('Activate a robot with an available Graphic Viewer first.',true);return;}
+ closeFrameBuilder();stop();$('robot-center').hidden=true;
+ frameDraft={owner:motion,context:constructionContext(),kind,id,name,points:[],captureIndex:0,lastContextCheck:0};
+ $('frame-builder-kind').value=kind;
+ $('frame-builder-method').replaceChildren(...Object.entries(FRAME_METHODS).map(([key,label])=>new Option(label,key)));
+ $('frame-builder-method').value='three';
+ $('frame-builder-name').value=name;
+ $('frame-builder-active').checked=true;
+ $('frame-builder-size').value='180';
+ $('frame-builder').hidden=false;
+ viewport.framePickMode=true;
+ renderFrameBuilder();
+ if(reference)captureFrameReference(reference);
+ $('frame-builder-name').focus();
+}
+function renderFrameBuilder(){
+ if(!frameDraft)return;
+ const draft=frameDraft,kind=$('frame-builder-kind').value,method=$('frame-builder-method').value,count=requiredFramePoints(method);
+ const records=frameSettings(motion)[kind==='tool'?'tools':'bases'];
+ $('frame-builder-record').replaceChildren(new Option('Create new frame',''),...records.map(frame=>new Option(frame.name,frame.id)));
+ $('frame-builder-record').value=draft.id;
+ $('frame-builder-owner').textContent=robotName()+' · '+(kind==='tool'?'flange-relative TCP':'robot-root-relative base');
+ $('frame-builder-points').replaceChildren(...Array.from({length:count},(_,index)=>{
+  const button=document.createElement('button'),pick=draft.points[index];
+  button.type='button';button.dataset.framePoint=String(index);
+  button.className='frame-point'+(draft.captureIndex===index?' active':'');
+  button.setAttribute('aria-pressed',String(draft.captureIndex===index));
+  const title=document.createElement('strong'),details=document.createElement('small');
+  title.textContent=['1 · Origin','2 · Positive X','3 · XY-plane point'][index];
+  details.textContent=pick?pick.point.map(value=>fixed(value*1000,2)).join(', ')+' mm':'Pick in viewer';
+  button.append(title,details);return button;
+ }));
+ $('frame-builder-instruction').textContent=method==='current'?'Use the current active TCP world pose. No geometry points required.':
+  draft.captureIndex===null?'All required points captured. Select a point to replace it.':'Click visible geometry to capture '+['the origin','the positive X direction','a point in the XY plane'][draft.captureIndex]+'. Pick Intent and Pick Level apply.';
+ $('frame-builder-use-pick').disabled=method==='current'||draft.captureIndex===null||!project.pickReference;
+ $('frame-builder-undo-point').disabled=!draft.points.some(Boolean);
+ $('frame-builder-reset').disabled=!draft.points.some(Boolean);
+ updateFrameConstructionPreview();
+}
+function updateFrameConstructionPreview(){
+ if(!frameDraft)return;
+ const draft=frameDraft,kind=$('frame-builder-kind').value,method=$('frame-builder-method').value;
+ const rawSize=$('frame-builder-size').value,size=Number(rawSize),count=requiredFramePoints(method),picks=draft.points.slice(0,count);
+ const points=Array.from({length:count},(_,i)=>picks[i]?.point??null);
+ $('frame-builder-error').hidden=true;
+ draft.pose=null;
+ $('frame-builder-coordinates').textContent='—';
+ $('frame-builder-world').textContent='—';
+ $('frame-builder-save').disabled=true;
+ if(!rawSize.trim()||!Number.isFinite(size)||size<10||size>2000){
+  viewport.showFrameConstruction(points,null,.18);frameBuilderError('Preview axis size must be 10–2000 mm.');return;
+ }
+ if(points.some(point=>!point)){viewport.showFrameConstruction(points,null,size/1000);return;}
+ try{
+  const current=forward(motion.currentJoints,toolArgument(motion,activeAssignment(motion).toolId)).tcp,parent=frameParent(kind);
+  const world=buildWorldFrame(method,picks,parent,current),pose=ownedFramePose(world,parent);
+  draft.pose=pose;
+  const formatted=pose.map(value=>fixed(value,3));
+  $('frame-builder-coordinates').textContent='XYZ '+formatted.slice(0,3).join(', ')+' mm · ABC '+formatted.slice(3).join(', ')+'°';
+  const w=poseFromMatrix(world);
+  $('frame-builder-world').textContent='XYZ '+[w.x,w.y,w.z].map(value=>fixed(value,2)).join(', ')+' mm · ABC '+[w.a,w.b,w.c].map(value=>fixed(value,2)).join(', ')+'°';
+  viewport.showFrameConstruction(points,world,size/1000);
+  $('frame-builder-save').disabled=false;
+ }catch(error){viewport.showFrameConstruction(points,null,size/1000);frameBuilderError(error.message);}
+}
+function captureFrameReference(reference){
+ if(!ensureFrameContext())return;
+ if(frameDraft.captureIndex===null||requiredFramePoints($('frame-builder-method').value)===0)return;
+ if(!reference){frameBuilderError('Pick a visible mesh or component origin.');return;}
+ try{
+  const index=frameDraft.captureIndex,count=requiredFramePoints($('frame-builder-method').value);
+  frameDraft.points[index]=viewport.captureFramePoint(reference);
+  const next=Array.from({length:count},(_,i)=>i).find(i=>!frameDraft.points[i]);
+  frameDraft.captureIndex=next===undefined?null:next;
+  renderFrameBuilder();
+ }catch(error){frameBuilderError(error.message);}
+}
+$('frame-builder-kind').onchange=()=>{
+ if(!frameDraft)return;
+ frameDraft.kind=$('frame-builder-kind').value;frameDraft.id='';$('frame-builder-name').value='';renderFrameBuilder();
+};
+$('frame-builder-record').onchange=()=>{
+ if(!frameDraft)return;
+ frameDraft.id=$('frame-builder-record').value;
+ const record=frameSettings(motion)[$('frame-builder-kind').value==='tool'?'tools':'bases'].find(item=>item.id===frameDraft.id);
+ $('frame-builder-name').value=record?.name??'';
+};
+$('frame-builder-method').onchange=()=>{
+ if(!frameDraft)return;
+ frameDraft.points=[];frameDraft.captureIndex=requiredFramePoints($('frame-builder-method').value)?0:null;
+ renderFrameBuilder();
+};
+$('frame-builder-points').onclick=event=>{
+ const button=event.target.closest('[data-frame-point]');
+ if(button&&frameDraft){frameDraft.captureIndex=Number(button.dataset.framePoint);renderFrameBuilder();}
+};
+$('frame-builder-use-pick').onclick=()=>captureFrameReference(project.pickReference);
+$('frame-builder-undo-point').onclick=()=>{
+ if(!frameDraft)return;
+ const index=frameDraft.points.findLastIndex(Boolean);
+ if(index>=0){frameDraft.points[index]=null;frameDraft.captureIndex=index;renderFrameBuilder();}
+};
+$('frame-builder-reset').onclick=()=>{
+ if(!frameDraft)return;
+ frameDraft.points=[];frameDraft.captureIndex=requiredFramePoints($('frame-builder-method').value)?0:null;
+ frameDraft.context=constructionContext();renderFrameBuilder();
+};
+$('frame-builder-size').oninput=updateFrameConstructionPreview;
+$('frame-builder-cancel').onclick=closeFrameBuilder;
+$('frame-builder-form').onsubmit=event=>{
+ event.preventDefault();
+ if(!ensureFrameContext())return;
+ updateFrameConstructionPreview();
+ if(!frameDraft?.pose)return;
+ try{
+  const kind=$('frame-builder-kind').value,id=frameDraft.id||crypto.randomUUID(),name=$('frame-builder-name').value;
+  const existing=frameDraft.id;
+  if(existing&&!window.confirm('Replace this frame definition? Existing locations keep their taught joints but will use the updated frame.'))return;
+  let next=upsertFrame(motion,kind,{id,name,pose:frameDraft.pose});
+  if($('frame-builder-active').checked)next=validateFrameConfig({...next,[kind==='tool'?'activeToolId':'activeBaseId']:id});
+  closeFrameBuilder();
+  pathEdit(existing?'Reconstruct '+kind+' frame':'Construct '+kind+' frame',()=>{motion.frames=next;});
+  toast('Frame constructed from geometry. Save the Study to persist it.');
+ }catch(error){frameBuilderError(error.message);}
+};
 $('frame-record').onchange=event=>renderFrameEditor(event.target.value);
 $('frame-close').onclick=()=>$('frame-manager').close();
 $('frame-form').onsubmit=event=>{
@@ -2602,7 +2798,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
+ if(welcome){closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
