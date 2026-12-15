@@ -48,7 +48,7 @@ function motionProject() {
   // Export needs the actual robot-root transform to express WORLD bases in robot coordinates.
   const robot = activeModel();
   return {
-    version: 2, model: robot.id, robot, name: project.name, geometry: motion === project ? project.geometry : [],
+    version: 2, model: robot.id, robot, name: project.name, geometry: motion === project && robot.assetId ? project.geometry.filter(asset=>asset.id===robot.assetId) : [],
     toolLength: motion.toolLength, currentJoints: motion.currentJoints, ...(motion.frames ? {frames:motion.frames} : {}), ...(motion.olp?{olp:motion.olp}:{}),
     startJoints: activePath.startJoints, targets: activePath.targets,
   };
@@ -2041,7 +2041,7 @@ $('asset-apply').onclick=()=>{
  stop();
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
  if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,toolArgument(project,activeAssignment(project).toolId),motion===project);compile();renderLive();}
- viewport?.placeAsset(asset.id);renderObjects();renderPickReference();persist();
+ viewport?.placeAsset(asset.id);syncAttachedEquipment();renderObjects();renderPickReference();persist();
 };
 $('asset-remove').onclick=async()=>{
  const id=selection?.kind==='asset'&&selection.id;if(!id)return;

@@ -574,7 +574,12 @@ export class Viewport {
   // persisted mesh paths stay stable. Their matrices follow the flange.
   syncEquipment(parents) {
     this.equipmentParents=parents;
-    for(const entry of this.assets.values())if(entry.asset.attachment)this.placeEquipmentAsset(entry);
+    for(const entry of this.assets.values())if(entry.asset.attachment){
+      const parent=parents.get(entry.asset.attachment.robotId);
+      const previous=entry.lastEquipmentParent;
+      if(!previous||!parent||previous.visible!==parent.visible||!previous.flange.equals(parent.flange))this.placeEquipmentAsset(entry);
+      entry.lastEquipmentParent=parent;
+    }
     if(this.model.id==='generic-6r-v1'&&this.tool){
       const length=typeof this.lastToolLength==='number'?this.lastToolLength:0;
       this.tool.visible=length>0&&![...this.assets.values()].some(entry=>entry.asset.attachment?.robotId===this.robot.userData.localRobotId);

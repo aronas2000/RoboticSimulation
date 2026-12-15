@@ -85,7 +85,7 @@ export function applyEquipmentJoints(entry,frame){
  const missing=[];
  for(const joint of joints){
   const node=nodes.get(joint.path)?.object;
-  if(!node||!node.parent){missing.push(joint.path);continue;}
+  if(!node||!node.parent||!entry.nodes.some(candidate=>candidate.object.isMesh&&(candidate.path===joint.path||candidate.path.startsWith(joint.path+'/')))){missing.push(joint.path);continue;}
   const worldDelta=frame.clone().multiply(equipmentJointDelta(joint)).multiply(inverse);
   const wanted=worldDelta.multiply(node.matrixWorld);
   node.matrix.copy(node.parent.matrixWorld.clone().invert().multiply(wanted));
