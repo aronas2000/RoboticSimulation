@@ -183,9 +183,10 @@ function setJoints(joints, save = true) {
 
 function renderTransport() {
   const available=Boolean(program?.segments.length),duration=program?.duration??0;
-  $('play').innerHTML = icon(playing ? 'pause' : 'play');
-  $('play').setAttribute('aria-label', playing ? 'Pause simulation' : 'Play simulation');
-  $('simulation-play').textContent=playing?'Pause':'Play';
+  const playLabel=playing?'Pause simulation':'Play simulation';
+  if($('play').getAttribute('aria-label')!==playLabel){$('play').innerHTML=icon(playing?'pause':'play');$('play').setAttribute('aria-label',playLabel);}
+  const simulationLabel=playing?'Pause':'Play';
+  if($('simulation-play').textContent!==simulationLabel)$('simulation-play').textContent=simulationLabel;
   $('simulation-play').disabled=$('simulation-stop').disabled=$('simulation-prev').disabled=$('simulation-next').disabled=!available;
   $('timeline').max = $('simulation-timeline').max=duration||1;
   $('timeline').value = $('simulation-timeline').value=elapsed;
@@ -2844,6 +2845,7 @@ const queueCommandRefresh=()=>{
 };
 const commandObserver=new MutationObserver(queueCommandRefresh);
 for(const control of commandRegistry.targets.values())commandObserver.observe(control,{attributes:true,attributeFilter:['disabled','aria-pressed','aria-label','title','checked'],childList:true,subtree:true,characterData:true});
+for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
 for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
 document.addEventListener('change',queueCommandRefresh);
 await studies.init();commandWorkspace.refresh();

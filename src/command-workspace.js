@@ -19,14 +19,15 @@ export function commandState(def,control,{workspace=true,study=true,busy=false,m
 }
 export class CommandRegistry{
  constructor({context,report}){
-  this.context=context;this.report=report;this.targets=new Map();this.mirrors=new Map();this.snapshots=new Map();
+  this.context=context;this.report=report;this.targets=new Map();this.mirrors=new Map();this.aliases=new Map();
   for(const def of COMMANDS){
    const control=$(def.id);if(!control)throw Error('Missing command control: '+def.id);
-   this.targets.set(def.id,control);
+   this.targets.set(def.id,control);this.aliases.set(def.id,[]);
    // Direct clicks on original controls share the same execution gate.
    control.addEventListener('click',event=>{if(this.state(def.id)?.disabled){event.preventDefault();event.stopImmediatePropagation();}},true);
    for(const id of def.aliases){
     const alias=$(id);if(!alias)throw Error('Missing command alias: '+id);
+    this.aliases.get(def.id).push(alias);
     // The command's canonical control remains the single execution target.
     // Legacy aliases may have registered listeners: capture prevents a duplicate.
     alias.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();this.execute(def.id);},true);
@@ -57,11 +58,15 @@ export class CommandRegistry{
   if(label.textContent!==state.label)label.textContent=state.label;
   if(button.title!==state.title)button.title=state.title;
   if(button.getAttribute('aria-label')!==state.label)button.setAttribute('aria-label',state.label);
-  if(entry.showPressed&&(def.kind==='toggle'||this.targets.get(def.id)?.hasAttribute('aria-pressed')))button.setAttribute('aria-pressed',String(state.checked));
+  if(entry.showPressed&&(def.kind==='toggle'||this.targets.get(def.id)?.hasAttribute('aria-pressed'))&&button.getAttribute('aria-pressed')!==String(state.checked))button.setAttribute('aria-pressed',String(state.checked));
   if(def.dynamic==='aria'&&def.id==='play'){const use=button.querySelector('use'),href=state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play';if(use?.getAttribute('href')!==href)use?.setAttribute('href',href);}
  }
  refresh(){
   const ctx=this.context();
+  for(const [id,aliases] of this.aliases){
+   const state=commandState(COMMAND_BY_ID.get(id),this.targets.get(id),ctx);
+   for(const alias of aliases){const disabled=String(state.disabled||!!alias.disabled);if(alias.getAttribute('aria-disabled')!==disabled)alias.setAttribute('aria-disabled',disabled);}
+  }
   for(const [id,entries] of this.mirrors){
    const def=COMMAND_BY_ID.get(id),state=commandState(def,this.targets.get(id),ctx);
    for(const entry of entries){if(!entry.button.isConnected){entries.delete(entry);continue;}this.paint(entry,state,def);}
