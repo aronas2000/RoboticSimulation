@@ -52,7 +52,7 @@ export const COMMANDS=Object.freeze([
  {"id":"location-reverse","label":"Reverse Order","category":"Edit Locations","icon":"reverse","description":"Reverse selected locations","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"location-offset","label":"Offset Locations","category":"Edit Locations","icon":"axes","description":"Apply Cartesian offset to selected locations","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"open-simulation","label":"Simulation Player","category":"Playback","icon":"play","description":"Open cycle time and playback viewer","scope":"workspace","shortcuts":[],"aliases":["simulation-tab"],"kind":"button"},
- {"id":"play","label":"Play / Pause","category":"Playback","icon":"play","description":"Play or pause active simulation","scope":"workspace","shortcuts":["Space"],"aliases":["simulation-play"],"kind":"button","dynamic":"aria"},
+ {"id":"play","label":"Play / Pause","category":"Playback","icon":"play","description":"Play or pause the current robotic operation","scope":"workspace","shortcuts":[],"aliases":["simulation-play"],"kind":"button","dynamic":"aria"},
  {"id":"reset-playback","label":"Reset Playback","category":"Playback","icon":"reset","description":"Stop and return to start","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"simulation-full","label":"Play Operation","category":"Playback","icon":"play","description":"Play entire active operation from start","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"simulation-selected","label":"Play Selected Location","category":"Playback","icon":"play","description":"Play selected inbound move","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
@@ -137,6 +137,12 @@ export const COMMANDS=Object.freeze([
  {"id":"sequence-compile","label":"Build Sequence Schedule","category":"Sequence","icon":"target","description":"Compile paths and calculate cross-robot dependencies and events","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"sequence-play","label":"Play Cell Sequence","category":"Sequence","icon":"play","description":"Play or pause coordinated visual sequence preview","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"sequence-stop","label":"Stop Cell Sequence","category":"Sequence","icon":"reset","description":"Stop preview and restore authored poses","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"}
+,
+ {"id":"context-play","label":"Play / Pause Simulation","category":"Unified Simulation","icon":"play","description":"Play or pause the selected simulation scope","scope":"workspace","shortcuts":["Space"],"aliases":[],"kind":"button","dynamic":"aria"},
+ {"id":"context-stop","label":"Stop / Reset Simulation","category":"Unified Simulation","icon":"reset","description":"Reset the selected simulation scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
+ {"id":"context-prev","label":"Previous Simulation Boundary","category":"Unified Simulation","icon":"left","description":"Seek to the preceding boundary in the selected scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
+ {"id":"context-next","label":"Next Simulation Boundary","category":"Unified Simulation","icon":"right","description":"Seek to the next boundary in the selected scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
+ {"id":"context-build","label":"Build Cell Schedule","category":"Unified Simulation","icon":"target","description":"Build the selected cell sequence","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"}
 ].map(Object.freeze));
 export const RIBBON_TABS=Object.freeze([
  {"key":"file","label":"File","groups":[["Study",["file-new","file-open","file-save","file-save-as","file-close"]]]},
@@ -145,7 +151,7 @@ export const RIBBON_TABS=Object.freeze([
  {"key":"modeling","label":"Modeling","groups":[["Resources",["import-geometry","open-global-libraries"]],["Object Tree",["object-new-folder","object-rename","object-move-folder","object-delete-folder","object-expand-all","object-collapse-all"]],["Equipment & Mechanisms",["open-equipment","open-kinematics"]],["Placement",["open-placement","placement-undo","placement-redo"]],["Frames",["open-frame-builder","open-frame-manager"]]]},
  {"key":"robot","label":"Robot","groups":[["Robot Control",["open-robot-center","center-joint-jog","center-cartesian-jog","center-teach-pendant","center-stop-jog","home"]],["Tools & Bases",["open-frame-manager","open-frame-builder"]],["Locations",["set-start","teach-target","update-target","go-to-location"]]]},
  {"key":"operation","label":"Operation","groups":[["Create & Manage",["operation-new-path","operation-new-compound","set-current-operation","rename-path","delete-path"]],["Operation Tree",["operation-rename-tree","operation-move-folder","operation-delete-compound","operation-expand-all","operation-collapse-all"]],["Add Location",["teach-target","path-add-by-pick","path-cancel-pick","location-insert-before","location-insert-after","update-target"]],["Path Editor",["path-load-operations","path-load-selected","path-unload-others","path-expand-all","path-collapse-all","path-columns","path-copy-cells","path-paste-cells"]],["Edit Locations",["go-to-location","location-duplicate","delete-target","target-up","target-down","location-reverse","location-offset","open-placement"]],["History",["path-undo","path-redo"]],["Sequence",["open-sequence-editor","sequence-add-selected"]]]},
- {"key":"simulation","label":"Simulation","groups":[["Playback",["open-simulation","play","reset-playback","simulation-full","simulation-selected","simulation-selected-range","simulation-prev","simulation-next"]],["Verification",["verify-path"]],["Collision Analysis",["open-collision-manager","run-collision-path","check-collision-pose","open-collision-results","simulation-pause-collision"]],["Cycle Time",["cycle-export"]],["Cell Sequence",["open-sequence-editor","sequence-compile","sequence-play","sequence-stop"]]]},
+ {"key":"simulation","label":"Simulation","groups":[["Simulation Control",["context-play","context-stop","context-prev","context-next","context-build"]],["Operation Playback",["open-simulation","simulation-full","simulation-selected","simulation-selected-range"]],["Verification",["verify-path"]],["Collision Analysis",["open-collision-manager","run-collision-path","check-collision-pose","open-collision-results","simulation-pause-collision"]],["Cycle Time",["cycle-export"]],["Cell Sequence",["open-sequence-editor","sequence-compile","sequence-play","sequence-stop"]]]},
  {"key":"olp","label":"OLP","groups":[["Programs",["open-olp","location-olp","olp-verify"]],["Controller",["olp-settings"]],["Transfer",["olp-import","export-krl"]]]}
 ].map(Object.freeze));
 export const COMMAND_BY_ID=new Map(COMMANDS.map(command=>[command.id,command]));
@@ -179,7 +185,7 @@ export function shortcutCommand(event,{editingText=false,buttonFocused=false,loc
  if(!workspace||editingText)return null;
  if(key==='delete'&&locationSelected)return 'delete-target';
  if(buttonFocused)return null;
- if(event.code==='Space')return 'play';
+ if(event.code==='Space')return 'context-play';
  if(key==='f')return event.shiftKey?'viewport-fit-selection':'fit-all';
  if(event.shiftKey)return null;
  return {t:'teach-target',r:'open-robot-center',v:'ribbon-focus-viewport'}[key]??null;

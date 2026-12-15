@@ -161,8 +161,8 @@ export class PathEditorWorkspace{
   const id=def.id,target=row.target,editable=def.editable&&row.current;
   const attr='data-grid-cell="'+id+'" tabindex="-1" '+(editable?'data-editable="true"':'')+' title="'+esc(def.label+(row.current?'':' · Make this operation current to edit'))+'"';
   let content;
-  if(id==='index')content='<button type="button" class="location-index" data-select-location aria-label="Select '+esc(target.name)+'" aria-pressed="'+selected+'" '+(row.current?'':'disabled')+'>'+String(row.index+1).padStart(2,'0')+'</button>';
-  else if(id==='jump')content='<button type="button" class="target-go" data-grid-go '+(row.current?'':'disabled')+' title="Go to Location">Go</button>';
+  if(id==='index')content='<button type="button" class="location-index" data-select-location aria-label="Select '+esc(target.name)+'" aria-pressed="'+selected+'" '+(row.current?'':'title="Make operation current and select location"')+'>'+String(row.index+1).padStart(2,'0')+'</button>';
+  else if(id==='jump')content='<button type="button" class="target-go" data-grid-go '+(row.current?'':'aria-label="Activate operation and go to location"')+' title="Go to Location">Go</button>';
   else if(id==='verification')content=this.verificationBadge(row.values[id]);
   else if(id==='collision')content=this.collisionBadge(row.values[id]);
   else content=esc(row.values[id]===undefined?'—':textValue(row.values[id],id))+(id==='speed'?'<small class="path-cell-unit">'+(target.motion==='PTP'?'%':'mm/s')+'</small>':'');
@@ -197,7 +197,7 @@ export class PathEditorWorkspace{
  setCursor(cell,{extend=false,select=true,focus=true}={}){
   if(!this.validCell(cell))return;
   let row=this.rowMap.get(cell.key);
-  if(select&&!row.current&&this.getActive().locationIds.size){this.clearActiveSelection();row=this.rowMap.get(cell.key);if(!row)return;}
+  if(select&&!row.current){if(!this.selectOwnedLocation?.(row.owner,row.target.id,false))return;row=this.rowMap.get(cell.key);if(!row?.current)return;}
   if(!extend||!this.validCell(this.anchor)||pathKey(this.rowMap.get(this.anchor.key).owner)!==pathKey(row.owner))this.anchor=cell;
   this.cursor=cell;
   if(select&&row.current&&!this.getActive().locationIds.has(row.target.id))this.selectLocation(row.target.id,false);
@@ -232,9 +232,9 @@ export class PathEditorWorkspace{
    return;
   }
   const cell=this.cellAt(event),row=cell&&this.rowMap.get(cell.key);if(!row)return;
-  if(event.target.closest('[data-grid-go]')){if(row.current)this.goTo(row.target.id);return;}
+  if(event.target.closest('[data-grid-go]')){this.goTo(row.target.id,row.owner);return;}
   if(event.target.closest('[data-select-location]')||cell.col==='index'){
-   if(row.current){this.clearCellSelection();this.selectLocation(row.target.id,false,event);}return;
+   this.clearCellSelection();if(row.current)this.selectLocation(row.target.id,false,event);else this.selectOwnedLocation?.(row.owner,row.target.id,false,event);return;
   }
   this.setCursor(cell,{extend:event.shiftKey});
  }
@@ -254,7 +254,7 @@ export class PathEditorWorkspace{
   }
   const cell=this.cellAt(event),row=cell&&this.rowMap.get(cell.key);if(!row)return;event.preventDefault();
   if(row.current){this.setCursor(cell,{select:false});this.locationMenu(row.target.id,event,event.target.getBoundingClientRect());}
-  else this.showMenu(row.target.name,[['Make Operation Current',()=>this.activateOperation(row.owner)]],event,event.target.getBoundingClientRect());
+  else this.showMenu(row.target.name,[['Select Location',()=>this.selectOwnedLocation?.(row.owner,row.target.id,true)],['Go to Location',()=>this.goTo(row.target.id,row.owner)],['Make Operation Current',()=>this.activateOperation(row.owner)]],event,event.target.getBoundingClientRect());
  }
  stepCell(cell,dx,dy,tab=false){
   if(!this.validCell(cell))return null;

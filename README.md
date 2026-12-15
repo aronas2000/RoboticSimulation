@@ -91,3 +91,5 @@ See [Placement Manipulator](docs/PLACEMENT_MANIPULATOR.md) for reference frames,
 See [Advanced Docking and Workspace Customization](docs/WORKSPACE_DOCKING.md) for dock zones, floating viewers, auto-hide and workspace layout profiles.
 
 See [Sequence Editor](docs/SEQUENCE_EDITOR.md) for multi-robot operation scheduling, event dependencies and coordinated preview.
+
+See [Unified Engineering Context and Simulation Architecture](docs/ENGINEERING_CONTEXT.md) for shared selection/context and playback controls.

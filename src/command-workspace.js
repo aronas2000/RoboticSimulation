@@ -59,7 +59,7 @@ export class CommandRegistry{
   if(button.title!==state.title)button.title=state.title;
   if(button.getAttribute('aria-label')!==state.label)button.setAttribute('aria-label',state.label);
   if(entry.showPressed&&(def.kind==='toggle'||this.targets.get(def.id)?.hasAttribute('aria-pressed'))&&button.getAttribute('aria-pressed')!==String(state.checked))button.setAttribute('aria-pressed',String(state.checked));
-  if(def.dynamic==='aria'&&def.id==='play'){const use=button.querySelector('use'),href=state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play';if(use?.getAttribute('href')!==href)use?.setAttribute('href',href);}
+  if(def.dynamic==='aria'&&['play','context-play'].includes(def.id)){const use=button.querySelector('use'),href=state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play';if(use?.getAttribute('href')!==href)use?.setAttribute('href',href);}
  }
  refresh(){
   const ctx=this.context();
