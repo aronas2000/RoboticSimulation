@@ -644,7 +644,7 @@ function olpContextNotes(){
   const currentCollision=collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result:null;
   return [
     {severity:'warning',code:'kinematic-review',message:verification?'Sampled path verification: '+verificationLabels[verification.status]+'. Review every warning.':'Sampled Path Verification has not been run for these inputs.'},
-    {severity:'warning',code:'collision-review',message:currentCollision?'Continuous modeled-path collision: '+collisionLabels[currentCollision.status]+(currentCollision.complete?'':' (partial coverage)')+'. Surface contact and conservative interval bounds on Taelox's modeled interpolation; not solid containment, OEM controller trajectory or safety validation.':'No current collision scan. Verify clearance for the actual controller trajectory.'}
+    {severity:'warning',code:'collision-review',message:currentCollision?'Continuous modeled-path collision: '+collisionLabels[currentCollision.status]+(currentCollision.complete?'':' (partial coverage)')+'. Surface contact and conservative interval bounds on the Taelox modeled interpolation; not solid containment, OEM controller trajectory or safety validation.':'No current collision scan. Verify clearance for the actual controller trajectory.'}
   ];
 }
 function renderOlpSource(){
