@@ -52,6 +52,7 @@ export class ViewerWorkspace{
  resetToolbar(){this.preferences={...this.preferences,toolbar:null};save(this.preferences);this.positionToolbar();}
  limits(){return {x:Math.max(0,this.frame.clientWidth-this.toolbar.offsetWidth-4),y:Math.max(0,this.frame.clientHeight-this.toolbar.offsetHeight-4)};}
  positionToolbar(){
+  if(this.toolbar.dataset.toolbarPosition&&this.toolbar.dataset.toolbarPosition!=='floating')return;
   const {x,y}=this.limits(),p=this.preferences.toolbar;
   this.toolbar.style.left=Math.max(0,p?p.x*x:x/2)+'px';
   this.toolbar.style.top=Math.max(0,p?p.y*y:Math.min(35,y))+'px';
