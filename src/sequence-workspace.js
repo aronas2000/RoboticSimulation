@@ -13,6 +13,7 @@ export class SequenceWorkspace{
   Object.assign(this,options);this.plan=null;this.job=null;this.signature=null;this.selected=null;this.time=0;this.playing=false;this.previewing=false;this.history=[];this.future=[];this.lastTick=0;this.lastRender=0;this.error=null;this.zoom=1;this.viewKey=null;this.editId=null;
   $('open-sequence-editor').onclick=()=>{this.open();this.refresh();};
   $('sequence-add-operation').onclick=()=>this.edit('operation');
+  $('sequence-add-selected').onclick=()=>this.addSelected();
   $('sequence-add-wait').onclick=()=>this.edit('wait');
   $('sequence-add-signal').onclick=()=>this.edit('signal');
   $('sequence-add-await').onclick=()=>this.edit('await');
@@ -20,8 +21,8 @@ export class SequenceWorkspace{
   $('sequence-delete').onclick=()=>this.deleteSelected();
   $('sequence-up').onclick=()=>this.move(-1);$('sequence-down').onclick=()=>this.move(1);
   $('sequence-undo').onclick=()=>this.restoreHistory(-1);$('sequence-redo').onclick=()=>this.restoreHistory(1);
-  $('sequence-compile').onclick=()=>this.compile();
-  $('sequence-play').onclick=()=>this.toggle();
+  $('sequence-compile').onclick=()=>{this.open();this.compile();};
+  $('sequence-play').onclick=()=>{this.open();this.toggle();};
   $('sequence-stop').onclick=()=>this.stopPreview();
   $('sequence-prev').onclick=()=>this.seekBoundary(-1);$('sequence-next').onclick=()=>this.seekBoundary(1);
   $('sequence-timeline').oninput=e=>{this.playing=false;this.seek(Number(e.target.value));};
@@ -33,17 +34,25 @@ export class SequenceWorkspace{
   $('sequence-step-form').onsubmit=e=>{e.preventDefault();this.saveForm();};
   $('sequence-step-dialog').addEventListener('close',()=>{this.editId=null;});
   document.addEventListener('pointerdown',e=>{
-   if(this.previewing&&!e.target.closest('#sequence-editor,#viewport'))this.stopPreview();
+   if(this.previewing&&!e.target.closest('#sequence-editor,#viewport,[data-command="sequence-play"],[data-command="sequence-stop"]'))this.stopPreview();
   },true);
   document.addEventListener('keydown',e=>{
    if(this.previewing&&e.key==='Escape'){e.preventDefault();e.stopPropagation();this.stopPreview();}
-   else if(this.previewing&&!e.target.closest('#sequence-editor,#viewport'))this.stopPreview();
+   else if(this.previewing&&!e.target.closest('#sequence-editor,#viewport,[data-command="sequence-play"],[data-command="sequence-stop"]'))this.stopPreview();
   },true);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)this.stopPreview();});
   window.addEventListener('blur',()=>this.stopPreview());
   this.refresh();
  }
  get sequence(){return this.getStudy().sequence??emptySequence();}
+ addSelected(){
+  const ops=this.getOperations(),keys=new Set(this.getSelectedOperations().map(o=>ownerKey(o.robotId,o.pathId)));
+  const selected=ops.filter(o=>keys.has(ownerKey(o.robotId,o.pathId)));
+  if(!selected.length){this.toast('Select one or more operations in the Operation Viewer.',true);return;}
+  if(this.sequence.steps.length+selected.length>MAX_SEQUENCE_STEPS){this.toast('Sequence step limit exceeded.',true);return;}
+  this.open();const added=selected.map(o=>({id:crypto.randomUUID(),kind:'operation',name:o.path.name,robotId:o.robotId,pathId:o.pathId,after:[],delay:0}));
+  this.change('Add selected operations',{version:1,steps:[...this.sequence.steps,...added]},added.at(-1).id);
+ }
  step(){return this.sequence.steps.find(s=>s.id===this.selected);}
  token(){
   const seq=this.sequence,keys=new Set(seq.steps.filter(s=>s.kind==='operation').map(s=>ownerKey(s.robotId,s.pathId)));
@@ -204,13 +213,14 @@ export class SequenceWorkspace{
   const selected=this.step(),i=this.sequence.steps.findIndex(s=>s.id===this.selected),busy=!!this.job,ready=!!this.plan&&this.plan.duration>0;
   for(const id of ['sequence-add-operation','sequence-add-wait','sequence-add-signal','sequence-add-await'])$(id).disabled=this.sequence.steps.length>=MAX_SEQUENCE_STEPS;
   $('sequence-add-operation').disabled||=!this.getOperations().length;
+  $('sequence-add-selected').disabled=!this.getSelectedOperations().length||this.sequence.steps.length>=MAX_SEQUENCE_STEPS;
   $('sequence-edit').disabled=$('sequence-delete').disabled=!selected;
   $('sequence-up').disabled=i<=0;$('sequence-down').disabled=i<0||i>=this.sequence.steps.length-1;
   $('sequence-undo').disabled=!this.history.length;$('sequence-redo').disabled=!this.future.length;
   $('sequence-compile').disabled=busy||!this.sequence.steps.length;
   $('sequence-play').disabled=$('sequence-prev').disabled=$('sequence-next').disabled=$('sequence-timeline').disabled=$('sequence-jump-button').disabled=!ready;
   $('sequence-stop').disabled=!this.previewing;
-  $('sequence-play').textContent=this.playing?'Pause':'Play';
+  const playLabel=this.playing?'Pause':'Play';if($('sequence-play').textContent!==playLabel)$('sequence-play').textContent=playLabel;
   $('sequence-timeline').max=this.plan?.duration||1;$('sequence-jump-time').max=this.plan?.duration||0;
   $('sequence-duration').textContent=this.plan?'Cycle '+fmt(this.plan.duration)+' s':'Unscheduled';
   this.registry?.refresh();
@@ -220,7 +230,7 @@ export class SequenceWorkspace{
   if(this.token().signature!==this.signature){this.invalidate();this.refresh();return;}
   if(!this.previewing){
    const reason=this.canPreview();if(reason){this.status(reason,true);return;}
-   this.beforePreview();this.previewing=true;
+   try{this.beforePreview();this.previewing=true;}catch(error){this.restorePreview();this.status(error.message,true);return;}
   }
   try{
    this.time=Math.max(0,Math.min(this.plan.duration,time));this.applyPreview(sampleSequence(this.plan,this.time));this.renderProgress();this.controls();
@@ -242,7 +252,7 @@ export class SequenceWorkspace{
  }
  tick(now){
   if(!this.previewing)return;
-  if($('sequence-editor').hidden||this.canPreview(true)||document.hidden){this.stopPreview();return;}
+  if($('sequence-editor').closest('[hidden]')||this.canPreview(true)||document.hidden){this.stopPreview();return;}
   if(now-this.lastRender>=250){this.lastRender=now;if(this.token().signature!==this.signature){this.invalidate();this.refresh();return;}}
   if(!this.playing)return;
   const delta=Math.max(0,Math.min(.1,(now-this.lastTick)/1000));this.lastTick=now;
@@ -252,7 +262,7 @@ export class SequenceWorkspace{
   if(this.time>=this.plan.duration-1e-7){this.playing=false;this.controls();}
  }
  stopPreview(){
-  const was=this.previewing;this.previewing=false;this.playing=false;this.time=0;
+  const was=this.previewing;this.previewing=false;this.playing=false;if(was)this.time=0;
   if(was){this.restorePreview();this.renderProgress();this.controls();}
  }
 }
