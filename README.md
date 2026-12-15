@@ -56,10 +56,11 @@ npm test
 npm run build
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_studies.sql
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_global_libraries.sql
+npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_library_deletion.sql
 npm run dev
 ```
 
-The production build includes client assets and a worker with D1 and R2 bindings. Use both migration commands for a fresh local database. If the Studies schema is already installed, run only the Global Libraries migration. The hosted workspace requires sign-in and a browser with WebGL.
+The production build includes client assets and a worker with D1 and R2 bindings. Run migrations in order on a fresh local database. For an existing database, run only the migrations that have yet to be applied. The hosted workspace requires sign-in and a browser with WebGL.
 
 The committed WASM decoder is used directly in ordinary builds. To rebuild it, install a recent Rust toolchain with the `wasm32-unknown-unknown` target, then run `node tools/build-jt-decoder.mjs`. The decoder's source and binary checksums are verified by `npm test`.
 

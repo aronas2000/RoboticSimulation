@@ -79,7 +79,10 @@ function libraryDefinition(body,id,version,source){
  const name=libraryText(body.name,64,'Resource name',true);
  const category=libraryText(body.category,64,'Folder')||'Robots';
  const description=libraryText(body.description,300,'Description');
- if(source.geometry)return {id,version,name,category,description,geometry:source.geometry};
+ if(source.geometry)return {
+  id,version,name,category,description,geometry:source.geometry,
+  ...(source.thumbnail?{thumbnail:source.thumbnail}:{}),
+ };
  let home;
  try{home=validateJoints(body.home??source.model.home,source.model);}
  catch{fail(400,'The home pose must be within the joint limits.');}
@@ -96,9 +99,10 @@ async function libraryApi(request,db,owner,path){
   const {results}=await db.prepare(`SELECT v.resource_id AS id,v.version,
    COALESCE(json_extract(v.definition_json,'$.name'),json_extract(v.definition_json,'$.model.name')) AS name,
    json_extract(v.definition_json,'$.category') AS category,
-   r.archived,v.published_at
+   r.archived,v.published_at,json_extract(v.definition_json,'$.geometry.format') AS format,
+   json_extract(v.definition_json,'$.thumbnail') AS thumbnail
    FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
-   WHERE v.owner_id=? ORDER BY lower(category),lower(name),v.resource_id,v.version DESC`).bind(owner).all();
+   WHERE v.owner_id=? AND r.deleted_at IS NULL ORDER BY lower(category),lower(name),v.resource_id,v.version DESC`).bind(owner).all();
   return json({resources:results.map(row=>({...row,archived:Boolean(row.archived)}))});
  }
  if(path==='/api/library'&&request.method==='POST'){
@@ -106,11 +110,13 @@ async function libraryApi(request,db,owner,path){
   const id=`robot-${crypto.randomUUID()}`;
   let source=robotResource('kuka-kr60-ha',1);
   if(body?.geometry){
-   const {assetRef,metadata,triangles}=body.geometry;
+   const {assetRef,metadata,triangles,thumbnail}=body.geometry;
+   if(thumbnail!==undefined&&(typeof thumbnail!=='string'||thumbnail.length>16000||
+     !/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(thumbnail)))fail(400,'Invalid resource thumbnail.');
    if(!HASH.test(assetRef??'')||!Number.isInteger(triangles)||triangles<1||triangles>5000000)fail(400,'Invalid JT geometry.');
    const asset=await db.prepare('SELECT byte_length FROM geometry_assets WHERE owner_id=? AND content_hash=?').bind(owner,assetRef).first();
    if(!asset)fail(400,'Upload the JT display geometry before saving the resource.');
-   source={geometry:{assetRef,format:'jt',units:'mm',upAxis:'Z',metadata,triangles}};
+   source={geometry:{assetRef,format:'jt',units:'mm',upAxis:'Z',metadata,triangles},thumbnail};
   }
   const resource=libraryDefinition(body??{},id,1,source);
   await db.batch([
@@ -129,14 +135,22 @@ async function libraryApi(request,db,owner,path){
   if(!row)fail(404,'Library resource version not found.');
   return json({resource:JSON.parse(row.definition_json)});
  }
+ if(!action&&request.method==='DELETE'){
+  const result=await db.prepare(`UPDATE library_resources SET deleted_at=?
+   WHERE owner_id=? AND id=? AND deleted_at IS NULL`).bind(timestamp(),owner,id).run();
+  if(!result.meta.changes)fail(404,'Library resource not found.');
+  return json({deleted:true});
+ }
  const current=await db.prepare(`SELECT v.version,v.definition_json,r.archived
   FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
-  WHERE v.owner_id=? AND v.resource_id=? ORDER BY v.version DESC LIMIT 1`).bind(owner,id).first();
+  WHERE v.owner_id=? AND v.resource_id=? AND r.deleted_at IS NULL ORDER BY v.version DESC LIMIT 1`).bind(owner,id).first();
  if(!current)fail(404,'Library resource not found.');
  if(!action&&request.method==='PATCH'){
   const body=await readJSON(request);
   if(typeof body?.archived!=='boolean')fail(400,'Invalid archive state.');
-  await db.prepare('UPDATE library_resources SET archived=? WHERE owner_id=? AND id=?').bind(Number(body.archived),owner,id).run();
+  const result=await db.prepare('UPDATE library_resources SET archived=? WHERE owner_id=? AND id=? AND deleted_at IS NULL')
+   .bind(Number(body.archived),owner,id).run();
+  if(!result.meta.changes)fail(404,'Library resource not found.');
   return json({archived:body.archived});
  }
  if(action==='versions'&&request.method==='POST'){
@@ -144,7 +158,7 @@ async function libraryApi(request,db,owner,path){
   if(current.archived||body?.baseVersion!==current.version)fail(409,'The library resource changed. Refresh the catalog and try again.');
   const resource=libraryDefinition(body,id,current.version+1,JSON.parse(current.definition_json));
   const result=await db.prepare(`INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at)
-   SELECT owner_id,id,?,?,? FROM library_resources WHERE owner_id=? AND id=? AND archived=0
+   SELECT owner_id,id,?,?,? FROM library_resources WHERE owner_id=? AND id=? AND archived=0 AND deleted_at IS NULL
    AND (SELECT MAX(version) FROM library_versions WHERE owner_id=? AND resource_id=?)=?`)
    .bind(resource.version,JSON.stringify(resource),timestamp(),owner,id,owner,id,current.version).run();
   if(!result.meta.changes)fail(409,'The library resource changed. Refresh the catalog and try again.');

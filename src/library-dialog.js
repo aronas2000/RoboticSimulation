@@ -1,7 +1,11 @@
+import './library.css';
+import { libraryThumbnail } from './library-thumbnail.js';
 import { importGeometry } from './geometry.js';
 import { isPrivateResourceId, libraryResourceKey, ROBOT_RESOURCES } from './library.js';
 
 const $ = id => document.getElementById(id);
+const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const robotThumbnail = '/images/kr60ha-hero.webp';
 const defaultCategories = ['Robots', 'Robot Equipment'];
 const builtIn = ROBOT_RESOURCES.map(resource => ({
   id: resource.id, version: resource.version, name: resource.model.name, category: 'Robots',
@@ -14,9 +18,16 @@ export class LibraryDialog {
     this.list = $('library-resource-list');
     this.rows = builtIn;
     this.resource = this.selected = null;
-    $('library-search').oninput = () => this.renderList(this.list.value);
-    $('library-archived').onchange = () => this.renderList(this.list.value);
-    $('library-category-filter').onchange = () => this.renderList();
+    $('library-search').oninput = () => this.renderList(this.selectedKey);
+    $('library-archived').onchange = () => this.renderList(this.selectedKey);
+    this.collections = $('library-collections');
+    this.collections.onclick = event => {
+      const button = event.target.closest('button[data-category]');
+      if (!button) return;
+      this.category = button.dataset.category;
+      this.markPressed(this.collections, 'category', this.category);
+      this.renderList();
+    };
     const fileInput = $('library-jt-file');
     $('import-library-jt').onclick = () => fileInput.click();
     fileInput.onchange = () => {
@@ -24,7 +35,10 @@ export class LibraryDialog {
       fileInput.value = '';
       if (file) this.run(() => this.importJT(file));
     };
-    this.list.onchange = () => this.loadSelection();
+    this.list.onclick = event => {
+      const tile = event.target.closest('button[data-resource]');
+      if (tile) this.select(tile.dataset.resource);
+    };
     $('insert-library-robot').onclick = () => this.run(async () => {
       if (this.target) await this.update(this.target, this.resource);
       else await this.insert(this.resource);
@@ -42,9 +56,9 @@ export class LibraryDialog {
       this.run(async () => {
         let geometry;
         if (this.pendingJT) {
-          const { metadata, triangles } = this.pendingJT;
+          const { metadata, triangles, thumbnail } = this.pendingJT;
           const assetRef = await this.store.storeGeometry(this.pendingJT);
-          geometry = { assetRef, metadata, triangles };
+          geometry = { assetRef, metadata, triangles, thumbnail };
         }
         const resource = await this.store.publishResource({
           geometry,
@@ -55,7 +69,7 @@ export class LibraryDialog {
         }, this.base);
         this.showForm(false);
         $('library-search').value = '';
-        $('library-category-filter').value = '';
+        this.category = resource.category;
         await this.refresh(libraryResourceKey(resource.id, resource.version));
       });
     };
@@ -63,8 +77,25 @@ export class LibraryDialog {
       const row = this.selected;
       await this.store.archiveResource(row.id, !row.archived);
       $('library-archived').checked = !row.archived;
-      await this.refresh(this.list.value);
+      await this.refresh(this.selectedKey);
     });
+    const confirm = $('delete-library-dialog');
+    $('delete-library-resource').onclick = () => {
+      const row = this.selected;
+      if (!isPrivateResourceId(row?.id)) return;
+      $('delete-library-note').textContent = `“${row.name}” and all its versions will disappear from the catalog. Existing Studies keep their pinned versions and geometry.`;
+      confirm.returnValue = '';
+      confirm.showModal();
+      confirm.onclose = () => {
+        if (confirm.returnValue !== 'delete') return;
+        this.run(async () => {
+          await this.store.deleteResource(row.id);
+          this.rows = this.rows.filter(item => item.id !== row.id);
+          await this.refresh();
+          $('library-search').focus();
+        });
+      };
+    };
   }
 
   open({ target = null, manageOnly = false } = {}) {
@@ -74,9 +105,15 @@ export class LibraryDialog {
     this.resource = this.selected = null;
     $('library-search').value = '';
     $('library-archived').checked = false;
-    $('library-category-filter').replaceChildren(new Option('All categories', ''));
+    this.selectedKey = null;
+    this.category = '';
+    this.collections.replaceChildren();
+    this.list.replaceChildren();
+    $('library-count').textContent = '';
+    $('library-status').hidden = true;
     $('library-archived-label').hidden = Boolean(target);
     $('library-management').hidden = Boolean(target);
+    $('import-library-jt').hidden = Boolean(target);
     $('library-title').textContent = target ? 'Update resource version' : 'Global Libraries';
     $('insert-library-robot').textContent = target ? 'Update pinned version' : 'Insert into Study';
     $('library-status').textContent = '';
@@ -111,24 +148,30 @@ export class LibraryDialog {
     } catch (error) {
       this.showError(error);
     }
-    const filter = $('library-category-filter');
-    const currentCategory = filter.value;
     this.latestVersions = new Map();
     for (const row of this.rows) {
       this.latestVersions.set(row.id, Math.max(row.version, this.latestVersions.get(row.id) ?? 0));
     }
     const categories = [...new Set([...defaultCategories, ...this.rows
-      .filter(row => this.latestVersions.get(row.id) === row.version)
+      .filter(row => this.latestVersions.get(row.id) === row.version && (!this.target || row.id === this.target.resourceId))
       .map(row => row.category)])];
-    filter.replaceChildren(new Option('All categories', ''), ...categories.map(category => new Option(category)));
-    filter.value = categories.includes(currentCategory) ? currentCategory : '';
+    if (!categories.includes(this.category)) this.category = '';
+    this.collections.replaceChildren(...['', ...categories].map(category => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.category = category;
+      button.innerHTML = icon(category ? 'open' : 'cube');
+      button.append(category || 'All resources');
+      return button;
+    }));
+    this.markPressed(this.collections, 'category', this.category);
     $('library-category-options').replaceChildren(...categories.map(category => new Option(category)));
     await this.renderList(preferred);
   }
 
   renderList(preferred) {
     const query = $('library-search').value.trim().toLowerCase();
-    const category = $('library-category-filter').value;
+    const category = this.category;
     const showArchived = $('library-archived').checked;
     const rows = this.rows.filter(row =>
       (showArchived || !row.archived) && (!category || row.category === category) &&
@@ -138,29 +181,49 @@ export class LibraryDialog {
       `${row.name} ${row.category}`.toLowerCase().includes(query)
     );
     this.visibleRows = new Map(rows.map(row => [libraryResourceKey(row.id, row.version), row]));
-    const groups = new Map();
-    for (const [key, row] of this.visibleRows) {
-      if (!groups.has(row.category)) {
-        const group = document.createElement('optgroup');
-        group.label = row.category;
-        groups.set(row.category, group);
+    this.list.replaceChildren(...[...this.visibleRows].map(([key, row]) => {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'catalog-tile';
+      tile.dataset.resource = key;
+
+      const visual = document.createElement('span');
+      visual.className = 'catalog-thumbnail';
+      const thumbnail = row.format === 'jt' ? row.thumbnail : robotThumbnail;
+      if (thumbnail) {
+        const image = document.createElement('img');
+        image.src = thumbnail;
+        image.alt = '';
+        image.loading = 'lazy';
+        visual.append(image);
+      } else {
+        visual.innerHTML = icon('cube');
       }
-      groups.get(row.category).append(new Option(
-        `${row.name} · v${row.version}${row.archived ? ' · Archived' : ''}`, key
-      ));
-    }
-    this.list.replaceChildren(...groups.values());
-    this.list.selectedIndex = rows.length ? 0 : -1;
-    if (this.visibleRows.has(preferred)) this.list.value = preferred;
+
+      const name = document.createElement('span');
+      name.className = 'catalog-tile-name';
+      name.textContent = row.name;
+      const detail = document.createElement('small');
+      detail.textContent = row.archived ? `v${row.version} · Archived` : `v${row.version}`;
+      tile.append(visual, name, detail);
+      return tile;
+    }));
+    $('library-count').textContent = `${rows.length} ${rows.length === 1 ? 'resource' : 'resources'}`;
     $('library-status').hidden = Boolean(rows.length);
     $('library-status').textContent = this.target
       ? `This instance is pinned to v${this.target.resourceVersion}. No newer published version matches.`
-      : 'No library resources match.';
-    return this.loadSelection();
+      : query ? 'No resources match this search.' : 'This collection is empty.';
+    return this.select(this.visibleRows.has(preferred) ? preferred : this.visibleRows.keys().next().value);
   }
 
-  async loadSelection() {
-    const row = this.visibleRows.get(this.list.value);
+  markPressed(group, key, value) {
+    for (const button of group.children) button.setAttribute('aria-pressed', String(button.dataset[key] === value));
+  }
+
+  async select(key) {
+    this.selectedKey = key;
+    this.markPressed(this.list, 'resource', key);
+    const row = this.visibleRows.get(key);
     this.selected = row;
     this.resource = null;
     this.renderControls();
@@ -195,14 +258,13 @@ export class LibraryDialog {
     $('archive-library-resource').hidden = !owned;
     $('archive-library-resource').textContent = row?.archived ? 'Restore to catalog' : 'Archive';
     $('library-preview').hidden = !resource;
-    $('library-preview').classList.toggle('library-geometry-preview', Boolean(resource?.geometry));
-    $('library-preview').querySelector('img').hidden = Boolean(resource?.geometry);
+    $('delete-library-resource').hidden = !owned;
   }
 
   showForm(open) {
     $('library-catalog').hidden = open;
     $('publish-library-form').hidden = !open;
-    $('insert-library-robot').hidden = open || this.manageOnly;
+    $('library-insert-actions').hidden = open || this.manageOnly;
     if (!open) this.pendingJT = null;
     $('library-error').hidden = true;
   }
@@ -210,6 +272,7 @@ export class LibraryDialog {
   async importJT(file) {
     if (!/\.jt$/i.test(file.name)) throw new Error('Choose a JT file.');
     const { asset, scene } = await importGeometry(file);
+    const thumbnail = libraryThumbnail(scene);
     const geometries = new Set();
     const materials = new Set();
     scene.traverse(object => {
@@ -219,11 +282,11 @@ export class LibraryDialog {
     });
     geometries.forEach(geometry => geometry.dispose());
     materials.forEach(material => material.dispose());
-    this.pendingJT = asset;
+    this.pendingJT = { ...asset, thumbnail };
     this.base = null;
     $('library-publish-title').textContent = 'Save JT to Global Libraries';
     $('library-name').value = file.name.replace(/\.jt$/i, '').slice(0, 64);
-    $('library-category').value = $('library-category-filter').value || 'Robot Equipment';
+    $('library-category').value = this.category || 'Robot Equipment';
     $('library-notes').value = '';
     $('library-joints').replaceChildren();
     $('library-home-pose').hidden = true;

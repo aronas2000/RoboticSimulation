@@ -1,0 +1,133 @@
+#global-libraries-dialog {
+  width: min(1000px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  color-scheme: dark;
+}
+#global-libraries-dialog .dialog-heading {
+  margin-bottom: 0;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+#global-libraries-dialog #library-insert-actions { margin-top: 0; }
+#publish-library-form { padding: 0 16px 16px; }
+#close-library {
+  color: var(--aluminum);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 22px;
+  line-height: 1;
+}
+#close-library:hover { background: var(--control); }
+.catalog-browser {
+  display: grid;
+  grid-template-columns: minmax(154px, 22%) minmax(0, 1fr);
+  height: clamp(260px, 49dvh, 510px);
+  border-bottom: 1px solid var(--border);
+}
+.catalog-collections {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--graphite);
+}
+.catalog-collections h3 {
+  margin: 0;
+  padding: 13px 12px 9px;
+  font-size: 13px;
+}
+#library-collections {
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px;
+}
+#library-collections button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#library-collections .icon { color: var(--cyan); flex: 0 0 auto; }
+#library-archived-label { padding: 10px 12px; border-top: 1px solid var(--border); font-size: 12px; }
+.catalog-content { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; background: var(--slate); }
+.catalog-toolbar { display: flex; gap: 8px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+.catalog-search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--control);
+}
+.catalog-search input { width: 100%; min-width: 0; min-height: 32px; color: var(--aluminum); background: transparent; border: 0; }
+#global-libraries-dialog .button .icon { margin-right: 5px; vertical-align: -2px; }
+#import-library-jt { white-space: nowrap; }
+.catalog-results { overflow: auto; }
+#library-resource-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+}
+.catalog-tile {
+  display: grid;
+  grid-template-rows: 74px auto auto;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--aluminum);
+  background: var(--graphite);
+  text-align: left;
+}
+.catalog-tile:hover, #library-collections button:hover { background: var(--control); }
+.catalog-tile[aria-pressed="true"], #library-collections button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--cyan);
+  color: var(--aluminum);
+}
+.catalog-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  border-radius: 3px;
+  background: var(--slate);
+}
+.catalog-thumbnail img { width: 100%; height: 74px; object-fit: contain; }
+.catalog-thumbnail .icon { width: 32px; height: 32px; color: var(--cyan); }
+.catalog-tile-name { font-size: 13px; overflow-wrap: anywhere; }
+.catalog-count, .catalog-tile small { color: var(--muted); font-size: 11px; }
+.catalog-count { padding: 6px 12px; border-top: 1px solid var(--border); text-align: right; }
+#library-status { margin: 12px; font-size: 13px; }
+#library-preview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 16px; }
+.catalog-details { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+.study-dialog .catalog-details p { margin: 4px 0 0; font-size: 12px; }
+#library-management { margin-top: 0; }
+#delete-library-resource { color: #ffad9b; }
+#delete-library-resource:hover { background: #462a28; border-color: #b76558; }
+#delete-library-note { padding: 0 18px; overflow-wrap: anywhere; }
+
+@media (max-width: 550px) {
+  #global-libraries-dialog { width: calc(100vw - 16px); }
+  .catalog-browser { grid-template-columns: minmax(104px, 32%) minmax(0, 1fr); }
+  .catalog-toolbar { padding-inline: 6px; gap: 5px; }
+  #library-resource-list { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); padding: 6px; }
+  #library-collections button { gap: 5px; padding-inline: 4px; }
+}

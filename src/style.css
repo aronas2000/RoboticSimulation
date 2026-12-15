@@ -57,19 +57,7 @@
   border-radius: 2px;
   padding: 4px;
 }
-#global-libraries-dialog .dialog-heading {
-  margin-bottom: 12px;
-}
-
-#global-libraries-dialog { width: min(620px, 92vw); }
 #library-catalog, #library-publication { padding: 0; border: 0; margin: 0; min-width: 0; }
-#library-preview { display: grid; grid-template-columns: minmax(100px, 180px) 1fr; align-items: center; gap: 16px; background: #f3f6f8; padding: 10px 14px; border-radius: 4px; overflow-wrap: anywhere; }
-#library-preview.library-geometry-preview { grid-template-columns: 1fr; }
-#library-resource-list { min-height: 8rem; }
-#library-resource-list optgroup { font-weight: 600; }
-#library-resource-list option { padding: .15rem .35rem; }
-#library-preview img { width: 100%; height: auto; max-height: 120px; object-fit: contain; }
-#library-preview p { margin: 5px 0 0; font-size: 13px; color: #526370; }
 .library-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .library-joints { border: 1px solid #cbd6df; margin: 0; padding: 10px; min-width: 0; }
 #library-joints { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 8px; }
