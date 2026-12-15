@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Matrix4,Group,Mesh,BoxGeometry,MeshBasicMaterial} from 'three';
+import {readMeshGeometry} from '../src/mesh-bvh.js';
 import {captureCollisionScene} from '../src/collision-scene.js';
 import {GENERIC} from '../src/models.js';
 import {forward} from '../src/robot.js';
@@ -12,7 +13,8 @@ const body=(ownerId,x,kind='asset',link)=>({kind,ownerId,link,path:'0/1',min:[-.
 const set=(groupA,groupB,extra={})=>({id:'set',name:'Check',enabled:true,clearanceMm:25,ignoreAdjacent:true,groupA,groupB,...extra});
 const asset=id=>({kind:'asset',id});
 const robot=(id,link)=>({kind:'robot',id,...(link===undefined?{}:{link})});
-const scene=(bodies,extra={})=>({bodies,parents:{},issues:[],...extra});
+const cube=readMeshGeometry(new BoxGeometry(.1,.1,.1),{maxTriangles:100,maxVertices:100});
+const scene=(bodies,extra={})=>({bodies:bodies.map(body=>({...body,meshIndex:0})),meshes:[cube],parents:{},issues:[],...extra});
 test('oriented boxes detect overlap and conservative clearance, including rotated and sheared bounds',()=>{
  const a=orientedBounds([-.05,-.05,-.05],[.05,.05,.05],box());
  const b=orientedBounds([-.05,-.05,-.05],[.05,.05,.05],box(.12));

@@ -518,7 +518,12 @@ export class Viewport {
     if(!scene||!witnesses.length)return;
     const matrices=worldBodyMatrices(scene,joints);
     const seen=new Set();
-    for(const {a,b,overlap} of witnesses){
+    for(const {a,b,overlap,triangles} of witnesses){
+      if(triangles)for(const triangle of triangles){
+        const points=[...triangle,triangle[0]].map(v=>new THREE.Vector3(...v));
+        const outline=new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color:overlap?'#ff5865':'#f6c453',depthTest:false}));
+        outline.renderOrder=6;outline.raycast=()=>{};this.collisionHighlights.add(outline);
+      }
       for(const index of [a,b]){
         if(seen.has(index)||!scene.bodies[index])continue;
         seen.add(index);

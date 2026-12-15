@@ -42,7 +42,7 @@ JT geometry and assembly structure are distinct from kinematics. Only the suppor
 
 The KR 60 HA model is sourced from an experimental ROS-Industrial contribution, not a calibrated manufacturer robot/controller package. KRL is an engineering draft: S/T configuration, external-axis programs, controller acceleration/blending and commissioning validation are not implemented.
 
-Collision checking, automatic motion planning, process physics, PLC/virtual commissioning, Teamcenter integration, gripper IO and general PS study compatibility remain future work. Prismatic and branched devices can be jogged; IK acts on the selected terminal chain and does not solve loops or dependent joints.
+[Collision sets and sampled mesh-surface BVH checks](docs/COLLISION_SETS.md) are available; solid containment, continuous collision detection, automatic motion planning, process physics, PLC/virtual commissioning, Teamcenter integration, gripper IO and general PS study compatibility remain future work. Prismatic and branched devices can be jogged; IK acts on the selected terminal chain and does not solve loops or dependent joints.
 
 The browser import limit is 100 MB per geometry file and 5 million decoded triangles; portable studies allow approximately 120 MB of embedded binary geometry. Real usable capacity depends on browser memory and GPU resources.
 
