@@ -159,3 +159,34 @@ dialog p, .study-field, dialog label { color: var(--muted); }
 }
 .toast { background: var(--graphite); color: var(--aluminum); border: 1px solid var(--border); }
 .toast.error, #webgl-error { background: #402623; border-color: #956054; color: var(--danger); }
+
+.pick-level {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pick-level select {
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.robot-link-row { padding-inline-start: 35px; }
+#link-properties {
+  margin: 0;
+  padding: 0 8px 6px;
+  font-size: 12px;
+}
+#link-properties div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 5px;
+  padding: 3px 0;
+}
+#link-properties dt { color: var(--muted); }
+#link-properties dd { margin: 0; overflow-wrap: anywhere; }
