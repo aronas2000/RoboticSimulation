@@ -71,7 +71,7 @@
  <div class="ribbon-group" data-tabs="home modeling"><div class="ribbon-buttons"><button id="import-geometry" class="command"><svg><use href="#i-open"/></svg><span>Import JT / geometry</span></button><button id="open-global-libraries" class="command"><svg><use href="#i-robot"/></svg><span>Global Libraries</span></button></div><small>Study &amp; resources</small></div>
  <div class="ribbon-group" data-tabs="home view"><div class="ribbon-buttons"><label class="command toggle"><input id="objects-toggle" type="checkbox" aria-controls="objects-viewer" checked><svg><use href="#i-cube"/></svg><span>Objects viewer</span></label><label class="command toggle"><input id="operations-toggle" type="checkbox" aria-controls="operations-viewer" checked><svg><use href="#i-open"/></svg><span>Operations viewer</span></label><label class="command toggle"><input id="path-toggle" type="checkbox" aria-controls="path-editor" checked><svg><use href="#i-target"/></svg><span>Path editor</span></label></div><small>Viewers</small></div>
  <div class="ribbon-group" data-tabs="home robot modeling"><div class="ribbon-buttons"><button id="open-robot-center" class="command" aria-keyshortcuts="R" title="Robot Center (R)"><svg><use href="#i-robot"/></svg><span>Robot center</span></button><button id="open-kinematics" class="command"><svg><use href="#i-target"/></svg><span>Kinematics editor</span></button><button id="teach-target" class="command" aria-keyshortcuts="T" title="Teach location (T)"><svg><use href="#i-plus"/></svg><span>Teach location</span></button></div><small>Robot &amp; device</small></div>
- <div class="ribbon-group" data-tabs="robot operation"><div class="ribbon-buttons"><button id="open-frame-manager" class="command"><svg><use href="#i-target"/></svg><span>TCP &amp; Base Frames</span></button><button id="set-start" class="command"><svg><use href="#i-home"/></svg><span>Set program start pose</span></button><button id="update-target" class="command"><svg><use href="#i-save"/></svg><span>Update location</span></button><button id="open-simulation" class="command"><svg><use href="#i-play"/></svg><span>Simulation Player</span></button><button id="open-collision-manager" class="command"><svg><use href="#i-cube"/></svg><span>Collision Sets</span></button><button id="run-collision-path" class="command"><svg><use href="#i-target"/></svg><span>Check Collisions</span></button><button id="verify-path" class="command" title="Verify the current robot path"><svg><use href="#i-target"/></svg><span>Verify Path</span></button><button id="export-krl" class="command"><svg><use href="#i-code"/></svg><span>Export draft KRL</span></button></div><small>Motion programming</small></div>
+ <div class="ribbon-group" data-tabs="robot operation"><div class="ribbon-buttons"><button id="open-frame-manager" class="command"><svg><use href="#i-target"/></svg><span>TCP &amp; Base Frames</span></button><button id="set-start" class="command"><svg><use href="#i-home"/></svg><span>Set program start pose</span></button><button id="update-target" class="command"><svg><use href="#i-save"/></svg><span>Update location</span></button><button id="open-simulation" class="command"><svg><use href="#i-play"/></svg><span>Simulation Player</span></button><button id="open-collision-manager" class="command"><svg><use href="#i-cube"/></svg><span>Collision Sets</span></button><button id="run-collision-path" class="command"><svg><use href="#i-target"/></svg><span>Check Collisions</span></button><button id="verify-path" class="command" title="Verify the current robot path"><svg><use href="#i-target"/></svg><span>Verify Path</span></button><button id="open-olp" class="command"><svg><use href="#i-code"/></svg><span>KUKA OLP</span></button><button id="export-krl" class="command"><svg><use href="#i-code"/></svg><span>Export SRC/DAT ZIP</span></button></div><small>Motion programming</small></div>
  <div class="ribbon-group" data-tabs="view"><div class="ribbon-buttons compact-options"><label><input id="show-robot" type="checkbox" checked> Robot graphics</label><label><input id="show-table" type="checkbox"> Demo table</label><label><input id="show-path" type="checkbox" checked> Paths &amp; targets</label><label><input id="show-grid" type="checkbox"> Grid</label></div><small>Display</small></div>
  <div class="ribbon-group" data-tabs="home view"><div class="ribbon-buttons"><button id="fit-all" class="command"><svg><use href="#i-target"/></svg><span>Fit all</span></button><button id="view-iso" class="command"><svg><use href="#i-cube"/></svg><span>Isometric</span></button><button id="view-top" class="command"><svg><use href="#i-cube"/></svg><span>Top</span></button><button id="view-front" class="command"><svg><use href="#i-cube"/></svg><span>Front</span></button></div><small>Graphic viewer</small></div>
  <div class="ribbon-group" data-tabs="view"><div class="ribbon-buttons">
@@ -99,7 +99,7 @@
  <div><dt>Motion</dt><dd id="location-motion"></dd></div>
  <div><dt>Speed</dt><dd id="location-speed"></dd></div>
  <div><dt>Acceleration</dt><dd id="location-acceleration"></dd></div><div><dt>Dwell</dt><dd id="location-dwell"></dd></div>
- <div><dt>Tool</dt><dd id="location-tool"></dd></div><div><dt>Base</dt><dd id="location-base"></dd></div><div><dt>Verification</dt><dd id="location-verification"></dd></div>
+ <div><dt>Tool</dt><dd id="location-tool"></dd></div><div><dt>Base</dt><dd id="location-base"></dd></div><div><dt>Verification</dt><dd id="location-verification"></dd></div><div><dt>KRL</dt><dd id="location-olp-summary"></dd></div>
 </dl>
 <form id="location-batch-form" hidden>
  <label>Motion <select id="batch-motion"><option value="">Leave unchanged</option><option>PTP</option><option>LIN</option></select></label>
@@ -109,7 +109,7 @@
  <label>Tool <select id="batch-tool"></select></label><label>Base <select id="batch-base"></select></label>
  <small>Frame reassignment preserves taught joint values.</small>
  <small>PTP: % · LIN: mm/s. Mixed motion requires choosing a common motion before editing speed.</small>
- <div class="property-buttons"><button type="submit">Apply to selection</button></div>
+ <div class="property-buttons"><button type="submit">Apply to selection</button><button type="button" id="location-olp">KRL instructions…</button></div>
 </form>
 <dl id="link-properties" hidden>
  <div><dt>Robot</dt><dd id="link-owner"></dd></div>
@@ -151,7 +151,17 @@
  <button id="location-duplicate" type="button">Duplicate</button><button id="location-reverse" type="button" title="Reverse the selected locations in their existing slots">Reverse</button>
  <button id="location-insert-before" type="button" title="Teach current pose before the first selected location">Insert before</button><button id="location-insert-after" type="button" title="Teach current pose after the last selected location">Insert after</button>
  <button id="location-offset" type="button">Offset…</button><small>Ctrl/⌘+click · Shift+click</small>
-</div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>Accel.</th><th>Dwell (s)</th><th>Est. (s)</th><th>Tool</th><th>Base</th><th>TCP X / Y / Z · mm (in base)</th><th>Verification</th><th>Collision</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div>
+</div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>Accel.</th><th>Dwell (s)</th><th>Est. (s)</th><th>Tool</th><th>Base</th><th>TCP X / Y / Z · mm (in base)</th><th>Verification</th><th>Collision</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel olp-panel" hidden>
+ <div class="verification-toolbar"><strong id="olp-owner"></strong><span id="olp-profile-label"></span><button type="button" id="olp-settings" class="button">Controller settings</button><button type="button" id="olp-import" class="button">Import SRC/DAT</button><button type="button" id="olp-verify" class="button">Check draft</button></div>
+ <div id="olp-summary" role="status" aria-live="polite"></div>
+ <ul id="olp-issues" class="verification-issues olp-findings"></ul>
+ <div class="verification-toolbar" role="group" aria-label="Robot program files">
+  <button type="button" id="olp-preview-src" class="button active" aria-pressed="true">SRC</button><button type="button" id="olp-preview-dat" class="button" aria-pressed="false">DAT</button><button type="button" id="olp-preview-review" class="button" aria-pressed="false">Review</button>
+  <span class="toolbar-divider"></span><button type="button" id="olp-download-src" class="button">Download SRC</button><button type="button" id="olp-download-dat" class="button">Download DAT</button><button type="button" id="olp-download-zip" class="button">Export draft ZIP</button>
+ </div>
+ <pre id="krl-preview"></pre>
+ <p class="verification-note">Offline subset checks, not controller certification. Approximation, I/O, manual S/T and mapped controller data require independent verification before hardware use.</p>
+ </div>
  <section id="verification-panel" class="verification-panel" aria-label="Path Verification Results" hidden>
   <div class="verification-toolbar">
    <strong id="verification-owner"></strong>
@@ -230,7 +240,40 @@
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <dialog id="kinematics-dialog" class="kinematics-dialog"><div class="dialog-heading"><h2>Kinematics Editor</h2><button id="close-kinematics" aria-label="Close kinematics editor">×</button></div><p class="editor-intro">Define parent/child joints and bind each moving link to a JT component. Geometry is treated as the reference pose shown below.</p><div class="editor-options"><label>Definition<select id="kin-source"></select></label><label>Device name<input id="kin-name" maxlength="64"></label><label>Geometry<select id="kin-asset"></select></label></div><p id="kin-source-note" class="editor-note"></p><div class="kin-table-wrap"><table class="kin-table"><thead><tr><th>Name</th><th>Type</th><th>Parent</th><th>Child component</th><th>Origin X</th><th>Y</th><th>Z</th><th>Axis X</th><th>Y</th><th>Z</th><th>Low</th><th>High</th><th>Reference</th><th>Speed</th><th>IK lock</th></tr></thead><tbody id="kin-joints"></tbody></table></div><div class="editor-buttons"><button id="kin-add">Add joint</button><button id="kin-remove">Remove last joint</button><span id="kin-axis-note"></span></div><fieldset class="flange-fields"><legend>Flange / tool reference frame</legend><div id="kin-flange"></div><small>For JT metadata, verify this frame against the source application before Cartesian motion or OLP.</small></fieldset><p class="editor-note">Applying a mechanism clears the current motion targets. Imported geometry stays in the study. Loops and functional joint couplings are not solved in this build.</p><p id="kin-error" class="form-error" hidden></p><div class="dialog-actions"><button id="kin-export">Export definition</button><button id="kin-apply" class="primary">Apply mechanism</button></div></dialog>
-<dialog id="collision-manager" aria-labelledby="collision-manager-title">
+<dialog id="olp-settings-dialog" aria-labelledby="olp-settings-title">
+ <form id="olp-settings-form">
+ <h2 id="olp-settings-title">KUKA controller settings</h2><p id="olp-settings-owner"></p>
+ <label class="olp-field">Profile <select id="olp-profile"></select></label>
+ <p class="orientation-note">Draft KSS review target. Slot mappings reference existing calibrated controller data; Taelox does not write $CONFIG.DAT or change a controller.</p>
+ <div class="olp-map-grid">
+ <div><h3>TOOL_DATA</h3><table class="verification-table"><thead><tr><th>Taelox frame</th><th>Controller slot</th></tr></thead><tbody id="olp-map-tool"></tbody></table></div>
+ <div><h3>BASE_DATA</h3><table class="verification-table"><thead><tr><th>Taelox frame</th><th>Controller slot</th></tr></thead><tbody id="olp-map-base"></tbody></table></div>
+ </div>
+ <p id="olp-settings-error" role="alert" class="form-error" hidden></p>
+ <div class="dialog-actions"><button id="olp-settings-close" type="button">Cancel</button><button type="submit" class="primary">Save settings</button></div>
+ </form>
+ </dialog>
+ <dialog id="location-olp-dialog" aria-labelledby="location-olp-title">
+ <form id="location-olp-form"><h2 id="location-olp-title">KRL location instructions</h2><p id="location-olp-owner"></p>
+ <div class="olp-map-grid"><label class="olp-field">Status (0–7)<input type="number" id="olp-status-value" min="0" max="7" step="1" placeholder="Not assigned"></label><label class="olp-field">Turn (0–63)<input type="number" id="olp-turn-value" min="0" max="63" step="1" placeholder="Not assigned"></label></div>
+ <p class="orientation-note">Enter both or neither. S/T are manual Cartesian metadata; PTP is exported as AXIS. No automatic controller configuration derivation.</p>
+ <label class="olp-field"><span id="olp-approximation-label"></span><input id="olp-approximation-value" type="number" min="0.000001" step="any" placeholder="Exact stop"></label>
+ <p class="orientation-note">Approximation is controller-side only. Taelox continues to simulate the exact-stop path.</p>
+ <label class="olp-field">Post-location I/O instructions<textarea id="olp-actions" rows="5" placeholder="OUT 1 TRUE&#10;WAIT IN 2 TRUE"></textarea></label>
+ <p class="orientation-note">One OUT n TRUE/FALSE or WAIT IN n TRUE/FALSE per line. Executed by neither the simulator nor this editor. Dwell precedes these instructions.</p>
+ <p id="location-olp-error" role="alert" class="form-error" hidden></p>
+ <div class="dialog-actions"><button id="location-olp-close" type="button">Cancel</button><button type="submit" class="primary">Save instructions</button></div>
+ </form></dialog>
+ <dialog id="olp-import-dialog" aria-labelledby="olp-import-title">
+ <h2 id="olp-import-title">Import KRL operation</h2>
+ <p>Import the supported literal SRC/DAT subset, not arbitrary controller programs. Existing frames and slot mappings must match; LIN joints are reconstructed by IK.</p>
+ <label class="olp-field">SRC file<input id="olp-import-src" type="file" accept=".src,text/plain"></label>
+ <label class="olp-field">DAT file<input id="olp-import-dat" type="file" accept=".dat,text/plain"></label>
+ <label class="olp-field">New operation name<input id="olp-import-name" maxlength="64"></label>
+ <pre id="olp-import-review" class="olp-import-review" role="status" aria-live="polite"></pre>
+ <div class="dialog-actions"><button type="button" id="olp-import-close">Cancel</button><button type="button" id="olp-import-validate">Validate files</button><button type="button" id="olp-import-commit" class="primary" disabled>Import as new operation</button></div>
+ </dialog>
+ <dialog id="collision-manager" aria-labelledby="collision-manager-title">
  <form id="collision-form">
   <h2 id="collision-manager-title">Collision Sets</h2>
   <label class="collision-field">Set <select id="collision-record"></select></label>
