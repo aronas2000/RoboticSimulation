@@ -17,7 +17,7 @@ export function rigidMatrix(matrix){
 }
 export function finitePose(values){
  if(!Array.isArray(values)||values.length!==6||values.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8))throw Error('Enter six finite placement coordinates (mm / degrees).');
- return [...values];
+ return values.map(value=>Object.is(value,-0)?0:value);
 }
 export function pivotFrame(origin,basis){
  rigidMatrix(basis);if(!origin?.isVector3||!origin.toArray().every(Number.isFinite))throw Error('Invalid pivot point.');
