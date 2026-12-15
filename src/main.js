@@ -7,7 +7,7 @@ import { Studies } from './studies.js';
 import { importGeometry, parseGLB, fromBase64 } from './geometry.js';
 import { extractJointMetadata } from './jt-kinematics.js';
 import { KinematicsEditor } from './kinematics-editor.js';
-import { createBlankStudy, upgradeProject, validateProject } from './project.js';
+import { createBlankStudy, createRobotPath, MAX_ROBOT_PATHS, MAX_ROBOT_TARGETS, upgradeStudyPaths, validateProject, withRobotPaths } from './project.js';
 import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './library.js';
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
@@ -18,17 +18,25 @@ const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escape = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fixed = (value, digits = 1) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toFixed(digits);
-let project = createBlankStudy();
+let project = upgradeStudyPaths(createBlankStudy());
 let motion = project;
 let studies;
 const placementFields = ['x','y','z','a','b','c'];
 const robotName = () => motion === project ? definition(project).name : motion.name;
+const emptyPath = { startJoints: [], targets: [] };
+const activePaths = new Map();
+let activePath = emptyPath;
+const robotId = robot => robot === project ? project.mechanismId : robot.id;
+const studyRobots = () => [...(project.mechanismId ? [project] : []), ...project.libraryRobots];
 const resourceFor = instance => studies.store.resolveResource(instance.resourceId, instance.resourceVersion);
 const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion, resourceFor(motion));
 function motionProject(world = true) {
-  if (motion === project) return project;
-  const robot = world ? activeModel() : resourceFor(motion).model;
-  return { ...motion, version: 2, model: robot.id, robot, name: project.name, geometry: [] };
+  const robot = world || motion === project ? activeModel() : resourceFor(motion).model;
+  return {
+    version: 2, model: robot.id, robot, name: project.name, geometry: motion === project ? project.geometry : [],
+    toolLength: motion.toolLength, currentJoints: motion.currentJoints,
+    startJoints: activePath.startJoints, targets: activePath.targets,
+  };
 }
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
@@ -36,7 +44,7 @@ const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
 let selection = null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
-let selectedId = motion.targets[0]?.id ?? null;
+let selectedId = activePath.targets[0]?.id ?? null;
 let program;
 let programError = '';
 let exportError = '';
@@ -108,10 +116,10 @@ function stop() {
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, motion.targets, motion.toolLength, selectedId, activeModel());
+  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedId, activeModel());
 }
 
-function selectedTarget() { return motion.targets.find(target => target.id === selectedId); }
+function selectedTarget() { return activePath.targets.find(target => target.id === selectedId); }
 
 function selectTarget(id) {
   selectedId = id;
@@ -121,9 +129,13 @@ function selectTarget(id) {
 }
 
 function renderRows() {
-  $('target-count').textContent = motion.targets.length;
-  $('empty-targets').hidden = motion.targets.length !== 0;
-  $('targets-body').innerHTML = motion.targets.map((target, i) => {
+  $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}`;
+  $('path-robot').textContent = JOINTS.length ? robotName() : 'Select a robot';
+  $('path-select').replaceChildren(...motion.paths.map(path => new Option(path.name, path.id)));
+  $('path-select').value = activePath.id ?? '';
+  $('path-select').disabled = !activePath.id;
+  $('empty-targets').hidden = activePath.targets.length !== 0;
+  $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
     return `<tr data-id="${escape(target.id)}" class="${target.id === selectedId ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
       <td class="target-index">${String(i + 1).padStart(2, '0')}</td>
@@ -133,9 +145,9 @@ function renderRows() {
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td><button class="target-go" aria-label="Go to ${escape(target.name)}">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
-  const index = motion.targets.findIndex(target => target.id === selectedId);
+  const index = activePath.targets.findIndex(target => target.id === selectedId);
   $('target-up').disabled = index <= 0;
-  $('target-down').disabled = index < 0 || index === motion.targets.length - 1;
+  $('target-down').disabled = index < 0 || index === activePath.targets.length - 1;
   $('delete-target').disabled = index < 0;
   updateSelectionCommands();
 }
@@ -151,7 +163,7 @@ function compile() {
     $('program-status').replaceChildren();
     const dot = document.createElement('span');
     dot.className = 'status-dot';
-    $('program-status').append(dot, document.createTextNode(!JOINTS.length?'Empty Study · Import geometry or add a robot':program.segments.length ? 'Motion program ready' : 'Teach a target to begin'));
+    $('program-status').append(dot, document.createTextNode(!JOINTS.length?'Empty Study · Import geometry or add a robot':program.segments.length ? `${activePath.name} · Ready` : `${activePath.name} · Teach a location`));
     $('program-status').classList.remove('error');
   } catch (error) {
     program = null;
@@ -162,7 +174,7 @@ function compile() {
     toast(programError, true);
   }
   exportError='';
-  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(false)).source;}
+  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(false), { pathName: activePath.name }).source;}
   catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
   renderTransport();
   renderRows();
@@ -212,10 +224,9 @@ function robotFor(id) {
 }
 
 function renderRobotCenter() {
-  const robots = [...(project.mechanismId ? [project] : []), ...(project.libraryRobots ?? [])];
-  const activeId = motion === project ? project.mechanismId : motion.id;
-  $('robot-center-list').innerHTML = robots.map(robot => {
-    const id = robot === project ? project.mechanismId : robot.id;
+  const activeId = robotId(motion);
+  $('robot-center-list').innerHTML = studyRobots().map(robot => {
+    const id = robotId(robot);
     const name = robot === project ? definition(project).name : robot.name;
     return `<button type="button" data-center-robot="${escape(id)}" aria-pressed="${id === activeId}">${icon('robot')}<span>${escape(name)}</span></button>`;
   }).join('');
@@ -223,12 +234,21 @@ function renderRobotCenter() {
 
 function updateSelectionCommands() {
   const selectedRobot = selection?.kind === 'robot' && robotFor(selection.id) === motion;
-  const robotCommandUnavailable = !JOINTS.length || !selectedRobot;
-  $('teach-target').disabled = robotCommandUnavailable || motion.targets.length >= 500;
+  const robotCommandUnavailable = !activePath.id || !selectedRobot;
+  $('teach-target').disabled = robotCommandUnavailable || !canTeach();
+  $('editor-teach-location').disabled = $('teach-target').disabled;
+  $('editor-new-path').disabled = $('operation-new-path').disabled = !JOINTS.length || motion.paths.length >= MAX_ROBOT_PATHS;
+  $('rename-path').disabled = !activePath.id;
+  $('delete-path').disabled = motion.paths.length < 2;
+  $('reset-playback').disabled = !activePath.id;
   $('set-start').disabled = robotCommandUnavailable;
   $('update-target').disabled = robotCommandUnavailable || !selectedTarget();
-  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !motion.targets.length;
+  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !activePath.targets.length;
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
+}
+
+function canTeach() {
+  return Boolean(activePath.id) && motion.paths.reduce((total, path) => total + path.targets.length, 0) < MAX_ROBOT_TARGETS;
 }
 
 function buildJog() {
@@ -260,12 +280,12 @@ $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-
 $('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0));
 $('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
-$('set-start').addEventListener('click', () => { motion.startJoints = [...motion.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
+$('set-start').addEventListener('click', () => { activePath.startJoints = [...motion.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
 $('teach-target').addEventListener('click', () => {
-  if (!JOINTS.length || motion.targets.length >= 500) return;
+  if (!canTeach()) return;
   stop();
-  const target = { id: crypto.randomUUID(), name: `Target ${String(motion.targets.length + 1).padStart(2, '0')}`, joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
-  motion.targets.push(target);
+  const target = { id: crypto.randomUUID(), name: `Target ${String(activePath.targets.length + 1).padStart(2, '0')}`, joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
+  activePath.targets.push(target);
   selectedId = target.id;
   changed();
   switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
@@ -280,17 +300,17 @@ $('update-target').addEventListener('click', () => {
   toast(`Updated “${target.name}” with the current pose.`);
 });
 $('delete-target').addEventListener('click', () => {
-  const index = motion.targets.findIndex(target => target.id === selectedId);
+  const index = activePath.targets.findIndex(target => target.id === selectedId);
   if (index < 0) return;
-  motion.targets.splice(index, 1);
-  selectedId = motion.targets[Math.min(index, motion.targets.length - 1)]?.id ?? null;
+  activePath.targets.splice(index, 1);
+  selectedId = activePath.targets[Math.min(index, activePath.targets.length - 1)]?.id ?? null;
   changed();
 });
 for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
   $(id).addEventListener('click', () => {
-    const i = motion.targets.findIndex(target => target.id === selectedId);
-    if (i < 0 || i + direction < 0 || i + direction >= motion.targets.length) return;
-    [motion.targets[i], motion.targets[i + direction]] = [motion.targets[i + direction], motion.targets[i]];
+    const i = activePath.targets.findIndex(target => target.id === selectedId);
+    if (i < 0 || i + direction < 0 || i + direction >= activePath.targets.length) return;
+    [activePath.targets[i], activePath.targets[i + direction]] = [activePath.targets[i + direction], activePath.targets[i]];
     changed();
   });
 }
@@ -308,7 +328,7 @@ $('targets-body').addEventListener('click', event => {
 });
 $('targets-body').addEventListener('change', event => {
   const row = event.target.closest('tr');
-  const target = motion.targets.find(t => t.id === row?.dataset.id);
+  const target = activePath.targets.find(t => t.id === row?.dataset.id);
   if (!target) return;
   const input = event.target;
   if (input.classList.contains('target-name')) {
@@ -372,7 +392,7 @@ $('reset-playback').addEventListener('click', () => {
   stop();
   elapsed = 0;
   activeTarget = null;
-  setJoints(motion.startJoints);
+  setJoints(activePath.startJoints);
   renderTransport();
   renderRows();
 });
@@ -395,8 +415,9 @@ $('project-name').addEventListener('change', event => {
   changed();
 });
 $('export-krl').addEventListener('click', () => {
-  if (programError || !motion.targets.length) return;
-  const file = exportKRL(motionProject(false));
+  if (programError || !activePath.targets.length) return;
+  if (exportError) return;
+  const file = exportKRL(motionProject(false), { pathName: activePath.name });
   download(file.filename, file.source, 'text/plain');
   toast('Draft KRL exported.');
 });
@@ -464,8 +485,21 @@ function animate(now) {
 requestAnimationFrame(animate);
 
 function renderOperations() {
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
- $('operations-tree').innerHTML=`<div class="op-root">${icon('open')} ${escape(project.name)}</div>`+(JOINTS.length?`<div class="op-root">${icon('robot')} ${escape(robotName())}</div>`:'')+motion.targets.map(target=>`<div class="op-target ${target.id===selectedId?'active':''}" data-target="${escape(target.id)}"><small>${target.motion}</small><span>${escape(target.name)}</span></div>`).join('');
+  $('object-status').textContent = `${project.geometry.length} imported files · ${activePath.targets.length} locations`;
+  const root = `<div class="op-root">${icon('open')}<span>${escape(project.name)}</span></div>`;
+  const robots = studyRobots().map(robot => {
+    const id = escape(robotId(robot));
+    const name = escape(robot === project ? definition(project).name : robot.name);
+    const robotButton = `<button type="button" class="op-robot" data-op-robot="${id}" aria-pressed="${robot === motion}">${icon('robot')}<span>${name}</span></button>`;
+    const paths = robot.paths.map(path => {
+      const current = robot === motion && path === activePath;
+      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-pressed="${current}">${icon('target')}<span>${escape(path.name)}</span><small>${path.targets.length}</small></button>`;
+      const locations = current ? path.targets.map(target => `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${target.id === selectedId}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`).join('') : '';
+      return `<li>${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
+    }).join('');
+    return `<li data-op-owner="${id}">${robotButton}<ul>${paths}</ul></li>`;
+  }).join('');
+  $('operations-tree').innerHTML = root + (robots ? `<ul>${robots}</ul>` : '<p class="empty-hint">Add a robot to create a path.</p>');
 }
 
 const linkName = link => link === 0 ? 'Base link' : `Link ${link}`;
@@ -482,15 +516,22 @@ function clearSelection() {
   renderObjects();
 }
 
-function selectRobot(robot, link) {
-  if (motion !== robot) {
-    stop();
-    motion = robot;
-    selectedId = motion.targets[0]?.id ?? null;
+function selectRobot(robot, link, pathId) {
+  const oldRobot = motion;
+  const oldPath = activePath;
+  if (motion !== robot) stop();
+  motion = robot;
+  const id = robotId(robot);
+  activePath = robot.paths.find(path => path.id === (pathId ?? activePaths.get(id))) ?? robot.paths[0] ?? emptyPath;
+  if (activePath.id) activePaths.set(id, activePath.id);
+  if (oldRobot !== robot) {
     buildJog();
     $('tool-length').value = motion.toolLength;
-    compile();
     renderLive();
+  }
+  if (oldRobot !== robot || oldPath !== activePath) {
+    selectedId = activePath.targets[0]?.id ?? null;
+    compile();
   }
   const libraryRobot = robot !== project;
   const isLink = libraryRobot && link !== undefined;
@@ -596,10 +637,10 @@ function renderObjects() {
  }
  if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
  $('object-tree').innerHTML=html;
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${motion.targets.length} locations`;
+ $('object-status').textContent=`${project.geometry?.length??0} imported files · ${activePath.targets.length} locations`;
 }
 async function replaceStudy(candidate) {
- candidate=upgradeProject(candidate,studies.store.resolveResource);
+ candidate=upgradeStudyPaths(candidate,studies.store.resolveResource);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
   viewportAttempted=true;
@@ -610,7 +651,8 @@ async function replaceStudy(candidate) {
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
- project=candidate;motion=project;selectedId=motion.targets[0]?.id??null;
+ project=candidate;motion=project;activePaths.clear();
+ activePath=project.paths[0]??emptyPath;selectedId=activePath.targets[0]?.id??null;
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
  buildJog();await viewport?.setModel(definition(project), project.mechanismId);
@@ -633,9 +675,14 @@ async function applyMechanism(model) {
   const asset=project.geometry.find(a=>a.id===model.assetId);
   model.baseMatrix=viewport.placement(asset).toArray();viewport.bindModel(model);
  }
+ const oldMechanismId=project.mechanismId;
  project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();
  motion=project;
- motion.currentJoints=[...model.home];motion.startJoints=[...model.home];motion.targets=[];
+ motion.currentJoints = [...model.home];
+ activePaths.delete(oldMechanismId);
+ activePath = createRobotPath('Path 1', model.home);
+ motion.paths = [activePath];
+ activePaths.set(project.mechanismId, activePath.id);
  selectedId=null;
  $('tool-length').value = motion.toolLength;
  buildJog();await viewport?.setModel(model, project.mechanismId);changed();renderLive();renderObjects();viewport?.fit();
@@ -646,9 +693,8 @@ const editor=new KinematicsEditor({getProject:()=>project,getViewport:()=>viewpo
 $('open-kinematics').onclick=()=>{stop();editor.open(selection?.kind === 'asset' ? selection.id : undefined);};
 async function insertLibraryRobot(resource) {
   const robots = project.libraryRobots ?? [];
-  const robot = createLibraryRobot(resource, robots, Boolean(project.mechanismId));
+  const robot = withRobotPaths(createLibraryRobot(resource, robots, Boolean(project.mechanismId)));
   await viewport?.addLibraryRobot(robot, resource);
-  project.version = 4;
   project.libraryRobots = [...robots, robot];
   selectRobot(robot);
   persist();
@@ -721,7 +767,92 @@ $('pick-level').onchange=event=>{
   viewport.setHighlight('hover',null);
  }
 };
-$('operations-tree').onclick=event=>{const row=event.target.closest('[data-target]');if(row){selectTarget(row.dataset.target);renderOperations();}};
+$('operations-tree').onclick = event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const owner = button.closest('[data-op-owner]');
+  const robot = robotFor(owner?.dataset.opOwner);
+  if (!robot) return;
+  const { target, opPath } = button.dataset;
+  showPaths();
+  if (target !== undefined) {
+    selectTarget(target);
+    $('targets-body').querySelector(`[data-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
+  } else selectRobot(robot, undefined, opPath);
+  const ownerSelector = `[data-op-owner="${CSS.escape(robotId(robot))}"]`;
+  const buttonSelector = target !== undefined ? `[data-target="${CSS.escape(target)}"]`
+    : opPath !== undefined ? `[data-op-path="${CSS.escape(opPath)}"]` : '[data-op-robot]';
+  $('operations-tree').querySelector(`${ownerSelector} ${buttonSelector}`)?.focus();
+};
+
+function showPaths() {
+  switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
+}
+
+$('path-select').onchange = event => {
+  selectRobot(motion, undefined, event.target.value);
+  showPaths();
+};
+
+function editPath(action) {
+  if (!activePath.id) return;
+  const labels = { create: 'New Path', rename: 'Rename Path', delete: 'Delete Path' };
+  const deleting = action === 'delete';
+  const dialog = $('path-dialog');
+  const name = $('path-name');
+  const confirm = $('confirm-path');
+  $('path-dialog-title').textContent = labels[action];
+  $('path-name-field').hidden = deleting;
+  name.required = !deleting;
+  name.value = action === 'create' ? nextPathName() : activePath.name;
+  $('path-error').hidden = true;
+  $('path-delete-description').hidden = !deleting;
+  $('path-delete-description').textContent = deleting ? `Delete “${activePath.name}” and its ${activePath.targets.length} locations from ${robotName()}?` : '';
+  confirm.textContent = action === 'create' ? 'Create Path' : labels[action];
+  confirm.className = deleting ? 'danger' : 'primary';
+  dialog.showModal();
+  if (deleting) $('cancel-path').focus();
+  else { name.focus(); name.select(); }
+
+  $('path-form').onsubmit = event => {
+    event.preventDefault();
+    const value = name.value.trim();
+    if (!deleting && (!value || motion.paths.some(path => path.name.toLowerCase() === value.toLowerCase() && (action === 'create' || path !== activePath)))) {
+      $('path-error').textContent = 'Enter a unique path name for this robot.';
+      $('path-error').hidden = false;
+      return;
+    }
+    if (action === 'create') {
+      const path = createRobotPath(value, motion.currentJoints);
+      motion.paths.push(path);
+      selectRobot(motion, undefined, path.id);
+      persist();
+    } else if (deleting) {
+      motion.paths = motion.paths.filter(path => path !== activePath);
+      selectRobot(motion);
+      persist();
+    } else {
+      activePath.name = value;
+      changed();
+    }
+    dialog.close();
+    showPaths();
+    $('path-select').focus();
+  };
+}
+
+function nextPathName() {
+  let number = motion.paths.length + 1;
+  while (motion.paths.some(path => path.name.toLowerCase() === `path ${number}`)) number++;
+  return `Path ${number}`;
+}
+
+$('operation-new-path').onclick = $('editor-new-path').onclick = () => editPath('create');
+$('editor-teach-location').onclick = () => $('teach-target').click();
+$('rename-path').onclick = () => editPath('rename');
+$('delete-path').onclick = () => editPath('delete');
+$('cancel-path').onclick = () => $('path-dialog').close();
+
 function setObjectVisibility(target, visible) {
   if (target.kind === 'robot') {
     const robot = robotFor(target.id);
@@ -841,11 +972,13 @@ $('remove-library-robot').onclick=()=>{
  if (motion === project || !window.confirm(`Remove “${motion.name}” and its motion targets from this Study?`)) return;
  stop();
  viewport?.removeLibraryRobot(motion.id);
+ activePaths.delete(motion.id);
  project.libraryRobots = project.libraryRobots.filter(robot => robot !== motion);
  const nextRobot = project.mechanismId ? project : project.libraryRobots[0];
  if (nextRobot) selectRobot(nextRobot);
  else {
    motion = project;
+   activePath = emptyPath;
    selectedId = null;
    buildJog();
    clearSelection();
@@ -877,7 +1010,19 @@ function openRobotCenter() {
   if (!JOINTS.length) return;
   if (selection?.kind !== 'robot') selectRobot(motion);
   $('robot-center').hidden = false;
+  fitRobotCenter();
 }
+
+function fitRobotCenter() {
+  const panel = $('robot-center');
+  if (panel.hidden) return;
+  const bottom = $('viewport').getBoundingClientRect().bottom - 8;
+  const top = Math.max(34, Math.min(panel.getBoundingClientRect().top, bottom - 150));
+  panel.style.top = `${top}px`;
+  panel.style.maxHeight = `${bottom - top}px`;
+}
+new ResizeObserver(fitRobotCenter).observe($('viewport'));
+
 $('open-robot-center').onclick = openRobotCenter;
 $('close-robot-center').onclick = () => { $('robot-center').hidden = true; };
 $('robot-center-list').onclick = event => {
@@ -905,7 +1050,7 @@ for(const [id,variable,dimension] of [['resize-operations','--ops-width','width'
 }
 let panelOrigin;
 $('robot-center').firstElementChild.addEventListener('pointerdown',()=>{const r=$('robot-center').getBoundingClientRect();panelOrigin=[r.left,r.top];});
-drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center').style.left=`${Math.max(0,Math.min(innerWidth-260,panelOrigin[0]+dx))}px`;$('robot-center').style.top=`${Math.max(34,Math.min(innerHeight-100,panelOrigin[1]+dy))}px`;$('robot-center').style.right='auto';}});
+drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center').style.left=`${Math.max(0,Math.min(innerWidth-260,panelOrigin[0]+dx))}px`;$('robot-center').style.top=`${Math.max(34,Math.min(innerHeight-100,panelOrigin[1]+dy))}px`;$('robot-center').style.right='auto';fitRobotCenter();}});
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);

@@ -2,6 +2,8 @@ import { HOME, JOINTS, MODEL_ID } from './robot.js';
 import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
 import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 
+export const MAX_ROBOT_PATHS = 32;
+export const MAX_ROBOT_TARGETS = 500;
 export const STORAGE_KEY = 'robotic-simulation.project.v1';
 export function createDemo() {
   const definitions = [
@@ -32,9 +34,8 @@ export function validateJoints(joints, model = {joints:JOINTS}) {
   return [...joints];
 }
 
-function validateMotion(input, model) {
-  if (typeof input.toolLength !== 'number' || !Number.isFinite(input.toolLength) || input.toolLength < 0 || input.toolLength > 500) throw new Error('Tool length must be between 0 and 500 mm.');
-  if (!Array.isArray(input.targets) || input.targets.length > 500) throw new Error('A study can contain up to 500 targets.');
+function validatePathMotion(input, model) {
+  if (!Array.isArray(input.targets) || input.targets.length > MAX_ROBOT_TARGETS) throw new Error(`A robot supports up to ${MAX_ROBOT_TARGETS} locations.`);
   const ids = new Set();
   const targets = input.targets.map(target => {
     if (!target || typeof target.id !== 'string' || !target.id || target.id.length > 80 || ids.has(target.id)) throw new Error('Target IDs must be unique and nonempty.');
@@ -45,10 +46,43 @@ function validateMotion(input, model) {
     if (typeof target.speed !== 'number' || !Number.isFinite(target.speed) || target.speed < 1 || target.speed > max) throw new Error(`Invalid speed for ${target.name}.`);
     return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model) };
   });
-  return { toolLength: input.toolLength, startJoints: validateJoints(input.startJoints, model), currentJoints: validateJoints(input.currentJoints, model), targets };
+  return { startJoints: validateJoints(input.startJoints, model), targets };
 }
 
-function validateLibraryRobots(robots, mechanismId, resolveResource) {
+function validatePaths(paths, model) {
+  const minimum = model.joints.length ? 1 : 0;
+  const maximum = model.joints.length ? MAX_ROBOT_PATHS : 0;
+  if (!Array.isArray(paths) || paths.length < minimum || paths.length > maximum) throw new Error('Invalid number of paths for the mechanism.');
+  const ids = new Set();
+  const names = new Set();
+  let targetCount = 0;
+  return paths.map(path => {
+    if (!path || typeof path.id !== 'string' || !path.id || path.id.length > 80 || ids.has(path.id)) throw new Error('Path IDs must be unique within a robot.');
+    if (typeof path.name !== 'string' || !path.name.trim() || path.name.length > 64) throw new Error('Path names must contain 1–64 characters.');
+    const name = path.name.trim();
+    const key = name.toLowerCase();
+    if (names.has(key)) throw new Error('Path names must be unique within a robot.');
+    ids.add(path.id);
+    names.add(key);
+    const motion = validatePathMotion(path, model);
+    targetCount += motion.targets.length;
+    if (targetCount > MAX_ROBOT_TARGETS) throw new Error(`A robot supports up to ${MAX_ROBOT_TARGETS} locations.`);
+    return { id: path.id, name, ...motion };
+  });
+}
+
+function validateMotion(input, model, hasPaths) {
+  if (typeof input.toolLength !== 'number' || !Number.isFinite(input.toolLength) || input.toolLength < 0 || input.toolLength > 500) throw new Error('Tool length must be between 0 and 500 mm.');
+  if (hasPaths && (input.targets !== undefined || input.startJoints !== undefined)) throw new Error('Use named paths for Study version 5.');
+  if (!hasPaths && input.paths !== undefined) throw new Error('Named paths require Study version 5.');
+  return {
+    toolLength: input.toolLength,
+    currentJoints: validateJoints(input.currentJoints, model),
+    ...(hasPaths ? { paths: validatePaths(input.paths, model) } : validatePathMotion(input, model)),
+  };
+}
+
+function validateLibraryRobots(robots, mechanismId, resolveResource, hasPaths) {
   if (!Array.isArray(robots) || robots.length > MAX_LIBRARY_ROBOTS) throw new Error(`A Study supports up to ${MAX_LIBRARY_ROBOTS} library robots.`);
   const ids = new Set([mechanismId]);
   return robots.map(robot => {
@@ -65,20 +99,21 @@ function validateLibraryRobots(robots, mechanismId, resolveResource) {
       name: robot.name,
       pose: [...robot.pose],
       visible: robot.visible !== false,
-      ...validateMotion(robot, resource.model),
+      ...validateMotion(robot, resource.model, hasPaths),
     };
   });
 }
 
 export function validateProject(input, resolveResource = robotResource) {
-  if (!input || ![1,2,3,4].includes(input.version)) throw new Error('Unsupported study version.');
+  if (!input || ![1,2,3,4,5].includes(input.version)) throw new Error('Unsupported study version.');
   if (input.version < 4 && input.libraryRobots !== undefined) throw new Error('Library robot instances require Study version 4.');
   if(input.version===1 && input.model!==MODEL_ID)throw new Error('Unsupported v1 robot.');
+  const hasPaths = input.version === 5;
   const empty=input.version>=3&&input.model==='empty';
   const model=empty?EMPTY:validateDefinition(definition(input));
   if(empty&&(input.robot!=null||input.targets?.length||input.toolLength!==0))throw new Error('An empty cell cannot contain robot motion.');
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 64) throw new Error('The study name must contain 1–64 characters.');
-  const result = { version: input.version, model: input.model, name: input.name, ...validateMotion(input, model) };
+  const result = { version: input.version, model: input.model, name: input.name, ...validateMotion(input, model, hasPaths) };
   if(input.version>=2) {
     result.robot=empty?null:model;
     if(!Array.isArray(input.geometry)||input.geometry.length>50)throw new Error('A study supports up to 50 geometry files.');
@@ -101,7 +136,7 @@ export function validateProject(input, resolveResource = robotResource) {
     if(typeof input.worldFrameId!=='string'||!input.worldFrameId||input.worldFrameId.length>80)throw new Error('The Study needs a world frame identity.');
     if(!empty&&(typeof input.mechanismId!=='string'||!input.mechanismId||input.mechanismId.length>80))throw new Error('The mechanism needs an instance identity.');
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
-    if (input.version===4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resolveResource);
+    if (input.version >= 4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resolveResource, hasPaths);
   }
   return result;
 }
@@ -123,6 +158,28 @@ export function upgradeProject(input, resolveResource) {
  return {...project,version:Math.max(3,project.version),robot:project.model==='empty'?null:definition(project),geometry:project.geometry??[],units:'mm',worldFrameId:project.worldFrameId??crypto.randomUUID(),mechanismId:project.model==='empty'?null:project.mechanismId??crypto.randomUUID()};
 }
 
+export function createRobotPath(name, startJoints) {
+ return { id: crypto.randomUUID(), name, startJoints: [...startJoints], targets: [] };
+}
+
+export function withRobotPaths(robot, hasMechanism = true) {
+ const { startJoints, targets, ...fields } = robot;
+ return {
+  ...fields,
+  paths: hasMechanism ? [{ id: 'legacy-path', name: 'Path 1', startJoints, targets }] : [],
+ };
+}
+
+export function upgradeStudyPaths(input, resolveResource) {
+ const project = upgradeProject(input, resolveResource);
+ if (project.version === 5) return project;
+ return {
+  ...withRobotPaths(project, Boolean(project.mechanismId)),
+  version: 5,
+  libraryRobots: (project.libraryRobots ?? []).map(robot => withRobotPaths(robot)),
+ };
+}
+
 export function createBlankStudy(name='Untitled Study') {
  return validateProject({version:3,model:'empty',robot:null,name:name.trim(),units:'mm',worldFrameId:crypto.randomUUID(),mechanismId:null,toolLength:0,startJoints:[],currentJoints:[],targets:[],geometry:[]});
 }
@@ -134,10 +191,12 @@ export function duplicateStudy(input,name,resolveResource) {
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
  if(project.robot?.assetId)project.robot.assetId=assets.get(project.robot.assetId);
- project.targets.forEach(t=>{t.id=crypto.randomUUID();});
- for (const robot of project.libraryRobots ?? []) {
-  robot.id = crypto.randomUUID();
-  robot.targets.forEach(target => { target.id = crypto.randomUUID(); });
+ for (const robot of [project, ...(project.libraryRobots ?? [])]) {
+  if (robot !== project) robot.id = crypto.randomUUID();
+  for (const path of robot.paths ?? [robot]) {
+   if (robot.paths) path.id = crypto.randomUUID();
+   path.targets.forEach(target => { target.id = crypto.randomUUID(); });
+  }
  }
  return validateProject(project,resolveResource);
 }

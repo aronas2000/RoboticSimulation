@@ -254,3 +254,51 @@ dialog p, .study-field, dialog label { color: var(--muted); }
 }
 #link-properties dt { color: var(--muted); }
 #link-properties dd { margin: 0; overflow-wrap: anywhere; }
+
+#operations-tree ul {
+  margin: 0;
+  padding: 0 0 0 10px;
+  list-style: none;
+}
+#operations-tree > ul { padding-left: 0; }
+#operations-tree button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--aluminum);
+  background: transparent;
+  text-align: left;
+}
+#operations-tree button:hover { background: var(--hover); }
+#operations-tree button[aria-pressed="true"] { background: var(--selected); border-color: #387183; }
+#operations-tree .op-robot { font-weight: 650; }
+#operations-tree .op-root span,
+#operations-tree button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#operations-tree .op-path small { margin-left: auto; color: var(--muted); }
+#operations-tree .op-target small { flex: 0 0 22px; width: auto; }
+#operation-new-path { padding: 2px 6px; }
+.path-workflow {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--border);
+  background: var(--graphite);
+  font-size: 12px;
+  overflow: auto;
+}
+#path-robot { color: var(--muted); white-space: nowrap; }
+.path-workflow label { display: inline-flex; align-items: center; gap: 6px; }
+.path-workflow select {
+  min-width: 108px;
+  max-width: 220px;
+  padding: 3px 5px;
+  border-radius: 3px;
+}
+.path-workflow .button { padding: 3px 7px; white-space: nowrap; }

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import worker from '../server/index.js';
-import { createBlankStudy, createKukaStudy, createDemo, upgradeProject, validateProject, duplicateStudy } from '../src/project.js';
+import { createBlankStudy, createKukaStudy, createDemo, upgradeProject, validateProject, duplicateStudy, upgradeStudyPaths, createRobotPath } from '../src/project.js';
 import { StudySession } from '../src/study-session.js';
 import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from '../src/library.js';
 import { forward } from '../src/robot.js';
+import { exportKRL } from '../src/krl.js';
 
 // Exercise the production SQL with SQLite, rather than replacing the persistence
 // logic with a mock document store. D1 uses SQLite and atomic ordered batches.
@@ -338,4 +339,52 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
   assert.deepEqual((await request(studyPath)).body.document.geometry, instances);
  }
  assert.deepEqual((await request(`/assets/${assetRef}`)).body, bytes);
+});
+
+test('named robot paths migrate legacy locations, survive Study saves, and are copied with new identities', async () => {
+ const {request} = fixture();
+ const local = upgradeProject(createKukaStudy());
+ const resource = ROBOT_RESOURCES[0];
+ const first = createLibraryRobot(resource, []);
+ const second = createLibraryRobot(resource, [first]);
+ first.targets.push({ id: 'existing-a', name: 'A approach', motion: 'PTP', speed: 30, joints: [...first.startJoints] });
+ second.targets.push({ id: 'existing-b', name: 'B approach', motion: 'PTP', speed: 20, joints: [...second.startJoints] });
+ const legacy = { ...local, version: 4, libraryRobots: [first, second] };
+ const saved = await request('/studies', 'POST', { document: legacy });
+ assert.equal(saved.status, 201);
+ const path = `/studies/${saved.body.study.id}`;
+
+ const document = upgradeStudyPaths((await request(path)).body.document);
+ assert.equal(document.version, 5);
+ assert.deepEqual(document.paths[0].targets, local.targets);
+ assert.deepEqual(document.paths[0].startJoints, local.startJoints);
+ const [robotA, robotB] = document.libraryRobots;
+ assert.deepEqual(robotA.paths[0].targets, first.targets);
+ assert.deepEqual(robotB.paths[0].targets, second.targets);
+
+ const inspection = createRobotPath('Inspection', robotA.currentJoints);
+ inspection.targets.push({ id: 'inspection', name: 'Inspect fixture', motion: 'PTP', speed: 12, joints: [15, -90, 90, 0, 0, 0] });
+ robotA.paths.push(inspection);
+ robotA.paths[0].name = 'Load';
+ assert.equal((await request(path, 'PUT', { document, baseRevision: 1 })).status, 200);
+ const reopened = (await request(path)).body.document;
+ assert.deepEqual(reopened.libraryRobots, document.libraryRobots);
+ assert.deepEqual(upgradeStudyPaths(reopened), reopened);
+
+ const copy = duplicateStudy(reopened, 'Copy');
+ assert.deepEqual(copy.libraryRobots[0].paths.map(path => path.name), ['Load', 'Inspection']);
+ assert.notEqual(copy.paths[0].id, reopened.paths[0].id);
+ assert.notEqual(copy.libraryRobots[0].paths[1].id, inspection.id);
+ assert.notEqual(copy.libraryRobots[0].paths[1].targets[0].id, inspection.targets[0].id);
+ assert.deepEqual(copy.libraryRobots[0].paths[1].targets[0].joints, inspection.targets[0].joints);
+
+ const invalid = structuredClone(reopened);
+ invalid.libraryRobots[0].paths[1].id = invalid.libraryRobots[0].paths[0].id;
+ assert.equal((await request(path, 'PUT', { document: invalid, baseRevision: 2 })).status, 400);
+ assert.deepEqual((await request(path)).body.document.libraryRobots, document.libraryRobots);
+
+ const program = exportKRL({ ...createKukaStudy(), startJoints: inspection.startJoints, targets: inspection.targets }, { pathName: inspection.name });
+ assert.equal(program.filename, 'RS_INSPECTION.src');
+ assert.match(program.source, /Inspect fixture/);
+ assert.doesNotMatch(program.source, /A approach|B approach/);
 });
