@@ -14,3 +14,5 @@ Path scans use the compiled motion, including the start, PTP samples at <=2 degr
 
 ## Acceptance
 Create a robot versus fixture set and self-check set; check clear, close and overlapping bounds; use path inspection to view an intermediate collision; test hidden geometry, placement changes and stale results. Persist, reopen and Save As; verify robot/asset identities. Tests cover SAT bounds and distance, dynamic link transforms, self-collision filtering, budgets and SQLite-backed persistence. Live browser and exact controller validation remain separate.
+
+Inspection outlines are cleared when the active robot is jogged away from the sampled witness pose; live monitoring refreshes them at the next sampled update and reports live status in the footer.

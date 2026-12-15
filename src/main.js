@@ -152,6 +152,13 @@ function renderLive() {
 }
 
 function setJoints(joints, save = true) {
+  // Inspection highlights describe the exact sampled pose, not later jog positions.
+  if(collisionWitness&&!$('collision-live').checked&&joints.some((q,i)=>q!==motion.currentJoints[i])){
+    collisionWitness=null;
+    viewport?.showCollisionWitness(null,null);
+    $('collision-pose-status').textContent='Pose changed. Check current pose again.';
+    $('collision-pose-status').dataset.collision='unchecked';
+  }
   motion.currentJoints = [...joints];
   renderLive();
   solverStatus();
@@ -1681,6 +1688,8 @@ function cancelCollisionJob(){const job=collisionJob;collisionJob=null;job?.work
 function resetCollisionState(){
   cancelCollisionJob();collisionResult=null;collisionLive=null;collisionWitness=null;collisionMessage='';
   $('collision-live').checked=false;
+  $('collision-pose-status').textContent='Live sampled checks off.';
+  $('collision-pose-status').dataset.collision='unchecked';
   viewport?.showCollisionWitness(null,null);
 }
 function invalidateCollisionContext(){
@@ -1693,6 +1702,8 @@ function invalidateCollisionContext(){
   if(collisionWitness&&collisionWitness.fingerprint!==fingerprint){collisionWitness=null;changed=true;}
   if(changed){
     collisionMessage='Cell or path inputs changed. Recheck collisions.';
+    $('collision-pose-status').textContent='Cell or path changed. Check current pose again.';
+    $('collision-pose-status').dataset.collision='unchecked';
     viewport?.showCollisionWitness(null,null);
     renderCollisionPanel();
     $('verification-collision-summary').textContent=collisionSummary();
@@ -1788,11 +1799,15 @@ function currentCollisionCheck(show=true){
     $('collision-pose-status').textContent='Current pose: '+collisionLabels[result.status]+(result.complete?'':' · incomplete coverage')+
       ' · '+result.sets.map(set=>set.name+': '+collisionLabels[set.status]+(set.minClearanceMm===null?'':' ('+set.minClearanceMm.toFixed(2)+' mm bound)')).join(' · ');
     $('collision-pose-status').dataset.collision=result.status;
+    if($('collision-live').checked){
+      $('collision-status').textContent='Live collision: '+collisionLabels[result.status]+(result.complete?'':' · incomplete');
+      $('collision-status').dataset.collision=result.status;
+    }
     if(show){
       collisionWitness={fingerprint};
       viewport?.showCollisionWitness(collisionLive.scene,q,witnesses);
     }
-  }catch(error){$('collision-pose-status').textContent='Current pose check unavailable: '+error.message;viewport?.showCollisionWitness(null,null);}
+  }catch(error){$('collision-pose-status').textContent='Current pose check unavailable: '+error.message;$('collision-pose-status').dataset.collision='incomplete';$('collision-status').textContent='Collision: incomplete';$('collision-status').dataset.collision='incomplete';viewport?.showCollisionWitness(null,null);}
 }
 function checkLiveCollision(){if(!enabledCollisionSets().length){$('collision-live').checked=false;return;}currentCollisionCheck();}
 $('collision-tab').onclick=showCollisionPanel;
@@ -1800,12 +1815,12 @@ $('run-collision-path').onclick=$('check-collision-path').onclick=()=>runCollisi
 $('check-collision-pose').onclick=()=>{stop();showCollisionPanel();currentCollisionCheck();};
 $('collision-live').onchange=()=>{
   if($('collision-live').checked)currentCollisionCheck();
-  else{collisionLive=null;collisionWitness=null;viewport?.showCollisionWitness(null,null);$('collision-pose-status').textContent='Live sampled checks off.';}
+  else{collisionLive=null;collisionWitness=null;viewport?.showCollisionWitness(null,null);$('collision-pose-status').textContent='Live sampled checks off.';$('collision-pose-status').dataset.collision='unchecked';renderCollisionPanel();}
 };
 $('collision-colors').onchange=redrawPath;
 $('collision-filter').onchange=renderCollisionPanel;
 $('clear-collision-results').onclick=()=>{
-  cancelCollisionJob();collisionResult=null;collisionWitness=null;collisionMessage='';viewport?.showCollisionWitness(null,null);refreshCollisionUI();
+  cancelCollisionJob();collisionResult=null;collisionWitness=null;collisionMessage='';viewport?.showCollisionWitness(null,null);$('collision-pose-status').textContent='Current pose not checked.';$('collision-pose-status').dataset.collision='unchecked';refreshCollisionUI();
 };
 $('open-collision-results').onclick=showCollisionPanel;
 $('collision-details').onclick=event=>{

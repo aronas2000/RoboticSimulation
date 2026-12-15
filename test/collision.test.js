@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Matrix4} from 'three';
+import {Matrix4,Group,Mesh,BoxGeometry,MeshBasicMaterial} from 'three';
+import {captureCollisionScene} from '../src/collision-scene.js';
 import {GENERIC} from '../src/models.js';
 import {forward} from '../src/robot.js';
 import {createDemo} from '../src/project.js';
@@ -58,4 +59,30 @@ test('coverage warnings and pair budgets prevent a false clear',()=>{
  const sets=[set([asset('a')],[asset('b')])];
  assert.equal(evaluateCollisionPose(prepareCollisionScene(s,sets),[]).status,'incomplete');
  assert.equal(evaluateCollisionPose(prepareCollisionScene(s,sets,{maxPairs:0}),[]).complete,false);
+});
+
+
+test('scene capture includes hidden imported meshes and follows actual robot link transforms',()=>{
+ const root=new Group(),links=[];
+ const placed={...GENERIC,baseMatrix:box(.3,.2).toArray()};
+ const current=[15,-70,80,0,80,0],fk=forward(current,0,placed);
+ for(let i=0;i<=placed.joints.length;i++){
+  const link=new Group();link.matrixAutoUpdate=false;
+  link.matrix.copy(i===0?new Matrix4().fromArray(placed.baseMatrix):fk.frames[i-1].matrix);
+  const mesh=new Mesh(new BoxGeometry(.1,.1,.1),new MeshBasicMaterial());mesh.position.x=.2;
+  link.add(mesh);root.add(link);links.push(link);
+ }
+ const wrapper=new Group();wrapper.position.set(.6,.1,0);wrapper.visible=false;
+ const hidden=new Mesh(new BoxGeometry(.05,.05,.05),new MeshBasicMaterial());hidden.visible=false;wrapper.add(hidden);
+ root.add(wrapper);root.updateMatrixWorld(true);
+ const viewport={scene:root,libraryRobots:new Map([['r',{links}]]),assets:new Map([['fixture',{nodes:[{object:hidden,path:'0/0',name:'Hidden mesh'}]}]])};
+ const study={libraryRobots:[{id:'r',name:'Robot',currentJoints:current}],geometry:[{id:'fixture',name:'Fixture'}]};
+ const captured=captureCollisionScene(viewport,study,'r',new Map([['r',placed]]));
+ assert.equal(captured.bodies.length,8);
+ assert.equal(captured.issues.length,0);
+ const moving=captured.bodies.find(body=>body.ownerId==='r'&&body.link===6);
+ assert.equal(moving.dynamic,true);
+ assert.ok(Math.abs(moving.transform[12]-.2)<1e-8);
+ assert.ok(captured.bodies.some(body=>body.ownerId==='fixture'&&body.path==='0/0'&&!body.dynamic));
+ assert.equal(wrapper.visible,false);assert.equal(hidden.visible,false);
 });
