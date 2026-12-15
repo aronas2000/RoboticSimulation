@@ -149,3 +149,10 @@
 }
 #operations-tree .op-path .op-name { flex: 1 1 auto; }
 #operations-tree .op-path small { flex: none; margin-left: 0; }
+
+/* Multi-location commands use the same compact, scrollable workspace controls. */
+.location-edit-toolbar small{font-size:10px;white-space:nowrap;opacity:.72;margin-left:6px}
+#location-batch-form{padding:0 8px 8px}
+#location-batch-form>label{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 0;font-size:11px}
+#location-batch-form input,#location-batch-form select,#location-offset-form input{min-width:0;width:65%;padding:4px;border:1px solid var(--line);background:transparent;color:inherit}
+#location-offset-form .property-triple input{display:block;width:100%;margin-top:4px}

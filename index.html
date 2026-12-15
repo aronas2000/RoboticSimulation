@@ -99,6 +99,12 @@
  <div><dt>Motion</dt><dd id="location-motion"></dd></div>
  <div><dt>Speed</dt><dd id="location-speed"></dd></div>
 </dl>
+<form id="location-batch-form" hidden>
+ <label>Motion <select id="batch-motion"><option value="">Leave unchanged</option><option>PTP</option><option>LIN</option></select></label>
+ <label>Speed <input id="batch-speed" type="number" min="1" max="2000" step="any" placeholder="Leave unchanged"></label>
+ <small>PTP: % · LIN: mm/s. Mixed motion requires choosing a common motion before editing speed.</small>
+ <div class="property-buttons"><button type="submit">Apply to selection</button></div>
+</form>
 <dl id="link-properties" hidden>
  <div><dt>Robot</dt><dd id="link-owner"></dd></div>
  <div><dt>Joint</dt><dd id="link-joint"></dd></div>
@@ -131,7 +137,24 @@
  <button type="button" class="button" id="rename-path">Rename</button>
  <button type="button" class="button" id="delete-path">Delete Path</button>
  <button type="button" class="button" id="editor-teach-location">Teach</button>
-</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="go-to-location" type="button" disabled>Go to Location</button><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button></div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>TCP X / Y / Z · mm</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div></section>
+</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="go-to-location" type="button" disabled>Go to Location</button><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button></div><div class="path-toolbar location-edit-toolbar" role="group" aria-label="Location editing commands">
+ <button id="path-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">↶ Undo</button>
+ <button id="path-redo" type="button" aria-keyshortcuts="Control+Y Meta+Shift+Z">↷ Redo</button>
+ <span class="toolbar-divider"></span>
+ <button id="location-copy" type="button" title="Copy selected locations">Copy</button><button id="location-cut" type="button">Cut</button><button id="location-paste" type="button">Paste</button>
+ <button id="location-duplicate" type="button">Duplicate</button><button id="location-reverse" type="button" title="Reverse the selected locations in their existing slots">Reverse</button>
+ <button id="location-insert-before" type="button" title="Teach current pose before the first selected location">Insert before</button><button id="location-insert-after" type="button" title="Teach current pose after the last selected location">Insert after</button>
+ <button id="location-offset" type="button">Offset…</button><small>Ctrl/⌘+click · Shift+click</small>
+</div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>TCP X / Y / Z · mm</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div></section>
+<dialog id="location-offset-dialog">
+ <form id="location-offset-form">
+  <h2>Offset locations</h2><p id="location-offset-count"></p>
+  <p>Add WORLD XYZ translations (mm) and ABC Euler component offsets (degrees) to each selected TCP. If any location is unreachable, none are changed.</p>
+  <div class="property-triple"><label>ΔX<input id="offset-x" type="number" step="any" value="0" required></label><label>ΔY<input id="offset-y" type="number" step="any" value="0" required></label><label>ΔZ<input id="offset-z" type="number" step="any" value="0" required></label></div>
+  <div class="property-triple"><label>ΔA<input id="offset-a" type="number" step="any" value="0" required></label><label>ΔB<input id="offset-b" type="number" step="any" value="0" required></label><label>ΔC<input id="offset-c" type="number" step="any" value="0" required></label></div>
+  <div class="dialog-actions"><button id="cancel-location-offset" type="button">Cancel</button><button type="submit" class="primary">Apply offset</button></div>
+ </form>
+</dialog>
 </main>
 <footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span>WORLD · mm / degrees</span></footer>
 </div>
