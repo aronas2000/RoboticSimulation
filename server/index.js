@@ -79,6 +79,7 @@ function libraryDefinition(body,id,version,source){
  const name=libraryText(body.name,64,'Resource name',true);
  const category=libraryText(body.category,64,'Folder')||'Robots';
  const description=libraryText(body.description,300,'Description');
+ if(source.geometry)return {id,version,name,category,description,geometry:source.geometry};
  let home;
  try{home=validateJoints(body.home??source.model.home,source.model);}
  catch{fail(400,'The home pose must be within the joint limits.');}
@@ -93,7 +94,7 @@ function libraryDefinition(body,id,version,source){
 async function libraryApi(request,db,owner,path){
  if(path==='/api/library'&&request.method==='GET'){
   const {results}=await db.prepare(`SELECT v.resource_id AS id,v.version,
-   json_extract(v.definition_json,'$.model.name') AS name,
+   COALESCE(json_extract(v.definition_json,'$.name'),json_extract(v.definition_json,'$.model.name')) AS name,
    json_extract(v.definition_json,'$.category') AS category,
    r.archived,v.published_at
    FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
@@ -103,7 +104,15 @@ async function libraryApi(request,db,owner,path){
  if(path==='/api/library'&&request.method==='POST'){
   const body=await readJSON(request);
   const id=`robot-${crypto.randomUUID()}`;
-  const resource=libraryDefinition(body??{},id,1,robotResource('kuka-kr60-ha',1));
+  let source=robotResource('kuka-kr60-ha',1);
+  if(body?.geometry){
+   const {assetRef,metadata,triangles}=body.geometry;
+   if(!HASH.test(assetRef??'')||!Number.isInteger(triangles)||triangles<1||triangles>5000000)fail(400,'Invalid JT geometry.');
+   const asset=await db.prepare('SELECT byte_length FROM geometry_assets WHERE owner_id=? AND content_hash=?').bind(owner,assetRef).first();
+   if(!asset)fail(400,'Upload the JT display geometry before saving the resource.');
+   source={geometry:{assetRef,format:'jt',units:'mm',upAxis:'Z',metadata,triangles}};
+  }
+  const resource=libraryDefinition(body??{},id,1,source);
   await db.batch([
    db.prepare('INSERT INTO library_resources(owner_id,id) VALUES(?,?)').bind(owner,id),
    db.prepare('INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at) VALUES(?,?,?,?,?)')

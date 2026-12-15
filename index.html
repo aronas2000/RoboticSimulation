@@ -32,6 +32,7 @@
     <div class="home-hero-actions">
      <button id="welcome-new" class="home-primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Study</button>
      <button id="welcome-open" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Browse Studies</button>
+     <button id="welcome-library" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Global Libraries</button>
     </div>
    </div>
    <figure class="home-hero-visual" aria-hidden="true">
@@ -112,15 +113,18 @@
  <fieldset id="library-catalog">
   <label class="study-field">Search resources<input type="search" id="library-search" placeholder="Name or folder"></label>
   <label id="library-archived-label"><input type="checkbox" id="library-archived"> Show archived resources</label>
-  <label class="study-field">Robot resource<select id="library-resource-list"></select></label>
+  <label class="study-field">Category<select id="library-category-filter"></select></label>
+  <label class="study-field">Resource<select id="library-resource-list" size="6"></select></label>
   <p id="library-status" role="status" hidden></p>
   <div id="library-preview" hidden>
    <img src="/images/kr60ha-hero.webp" alt="KUKA KR 60 HA reference geometry" width="180" height="120">
    <div><strong id="library-resource-name"></strong><p id="library-description"></p><p id="library-home"></p></div>
   </div>
   <div id="library-management" class="library-buttons">
+   <input type="file" id="library-jt-file" accept=".jt" hidden>
+   <button type="button" id="import-library-jt" class="button primary">Import JT</button>
    <button type="button" id="save-library-resource" class="button">Save as Library Resource</button>
-   <button type="button" id="new-library-version" class="button">Create New Version</button>
+   <button type="button" id="new-library-version" class="button">Edit and publish new version</button>
    <button type="button" id="archive-library-resource" class="button">Archive</button>
   </div>
  </fieldset>
@@ -128,14 +132,16 @@
   <fieldset id="library-publication">
    <h3 id="library-publish-title"></h3>
    <label class="study-field">Resource name<input id="library-name" maxlength="64" required></label>
-   <label class="study-field">Folder<input id="library-category" maxlength="64" placeholder="Robots"></label>
+   <label class="study-field">Category<input id="library-category" maxlength="64" list="library-category-options" required></label>
+   <datalist id="library-category-options"></datalist>
+   <p id="library-import-note" hidden></p>
    <label class="study-field">Description<input id="library-notes" maxlength="300"></label>
-   <fieldset class="library-joints"><legend>Home pose (degrees)</legend><div id="library-joints"></div></fieldset>
+   <fieldset id="library-home-pose" class="library-joints"><legend>Home pose (degrees)</legend><div id="library-joints"></div></fieldset>
    <div class="library-buttons"><button type="submit" class="button primary">Publish version</button><button type="button" id="cancel-library-publication" class="button">Back to catalog</button></div>
   </fieldset>
  </form>
  <p id="library-error" class="form-error" role="alert" hidden></p>
- <div class="dialog-actions"><button id="close-library">Close</button><button id="insert-library-robot" class="primary">Insert robot</button></div>
+ <div class="dialog-actions"><button id="close-library">Close</button><button id="insert-library-robot" class="primary">Insert into Study</button></div>
 </dialog>
 <dialog id="manage-study-dialog" class="study-dialog" aria-labelledby="manage-study-title">
  <form id="manage-study-form">

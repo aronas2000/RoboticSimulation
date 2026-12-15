@@ -270,3 +270,49 @@ test('a failed save leaves the document dirty and buffers it for recovery',async
  let buffered;const session=new StudySession({store:{save:async()=>{throw new Error('offline');}},getDocument:()=>createBlankStudy('Keep this'),autosaveDelay:1e6,cache:{save:async(id,value)=>{buffered=value;},clear:async()=>{}}});
  session.attach({id:'cell',revision:1});session.markDirty();await assert.rejects(()=>session.save(),/offline/);assert.equal(session.dirty,true);assert.equal(session.record.revision,1);assert.equal(buffered.document.name,'Keep this');session.cancelTimers();
 });
+
+test('JT library geometry is owner-scoped, can change categories, and persists in multiple Studies', async () => {
+ const { request, env } = fixture();
+ const bytes = new Uint8Array([4, 7, 3]);
+ const assetRef = await hash(bytes);
+ const geometry = { assetRef, triangles: 1, metadata: { nodes: [] } };
+ const fields = { name: 'JT fixture', category: 'Robot Equipment', geometry };
+ assert.equal((await request('/library', 'POST', fields)).status, 400);
+
+ const uploaded = await worker.fetch(new Request(`https://simulation.test/api/assets/${assetRef}`, {
+  method: 'PUT', headers: { 'oai-authenticated-user-id': 'owner-a', 'Content-Length': String(bytes.length) }, body: bytes,
+ }), env);
+ assert.equal(uploaded.status, 201);
+ assert.equal((await request('/library', 'POST', fields, 'owner-b')).status, 400);
+
+ const published = await request('/library', 'POST', fields);
+ assert.equal(published.status, 201);
+ const { resource } = published.body;
+ assert.deepEqual(resource.geometry, { ...geometry, format: 'jt', units: 'mm', upAxis: 'Z' });
+ const path = `/library/${resource.id}`;
+ assert.equal((await request(path + '/1', 'GET', undefined, 'owner-b')).status, 404);
+ const moved = await request(path + '/versions', 'POST', {
+  name: resource.name, category: 'Fixtures', baseVersion: 1,
+ });
+ assert.equal(moved.status, 201);
+ assert.deepEqual(moved.body.resource.geometry, resource.geometry);
+ const rows = (await request('/library')).body.resources;
+ assert.equal(rows.find(row => row.version === 2).category, 'Fixtures');
+ assert.equal((await request(path + '/1')).body.resource.category, 'Robot Equipment');
+
+ const first = createBlankStudy('Workcell A');
+ const second = createBlankStudy('Workcell B');
+ const createInstance = position => ({
+  ...resource.geometry, id: crypto.randomUUID(), name: resource.name,
+  libraryResource: { id: resource.id, version: 1 }, position, rotation: [0, 0, 0],
+  visible: true, hiddenNodes: [],
+ });
+ first.geometry = [createInstance([0, 0, 0]), createInstance([10, 0, 0])];
+ second.geometry = [createInstance([25, 0, 0])];
+ for (const document of [first, second]) {
+  const result = await request('/studies', 'POST', { document });
+  assert.equal(result.status, 201);
+  const reopened = await request(`/studies/${result.body.study.id}`);
+  assert.deepEqual(reopened.body.document.geometry, document.geometry);
+ }
+});
