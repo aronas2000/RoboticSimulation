@@ -2329,7 +2329,7 @@ function renderCollisionPanel(){
     const witness=set.witness,closest=witness?.closest;
     const pair=closest?scene.bodies[closest.a]?.label+' ↔ '+scene.bodies[closest.b]?.label:'No eligible geometry';
     return '<tr><td>'+escape(label)+'</td><td>'+escape(set.name)+'</td><td>'+collisionBadge(set.status)+(!set.complete?' <small>Partial coverage</small>':'')+'</td>'+
-      '<td>'+(set.minClearanceMm===null?'—':(set.minClearanceExact?'':'≥ ')+set.minClearanceMm.toFixed(2)+' mm')+'<small>'+escape(pair)+'</small>'+
+      '<td>'+(set.minClearanceMm===null?'—':(!set.complete?'Partial: ':set.minClearanceExact?'':'≥ ')+set.minClearanceMm.toFixed(2)+' mm')+'<small>'+escape(pair)+'</small>'+
       (set.issues.length?'<small>'+escape(set.issues.join(' '))+'</small>':'')+'</td><td>'+
       (witness&&closest?'<button type="button" class="button" data-collision-row="'+index+'" data-collision-set="'+escape(set.id)+'">Inspect '+Math.round(witness.fraction*100)+'%</button>':'')+'</td></tr>';
   }).join('')||'<tr><td colspan="5" class="empty-hint">No matching collision findings.</td></tr>';
@@ -2385,7 +2385,7 @@ function currentCollisionCheck(show=true){
     const result=evaluateCollisionPose(collisionLive.prepared,q);
     const witnesses=result.sets.flatMap(set=>set.witnesses);
     $('collision-pose-status').textContent='Current pose: '+collisionLabels[result.status]+(result.complete?'':' · incomplete coverage')+
-      ' · '+result.sets.map(set=>set.name+': '+collisionLabels[set.status]+(set.minClearanceMm===null?'':' ('+(set.minClearanceExact?'':'≥ ')+set.minClearanceMm.toFixed(2)+' mm)')).join(' · ');
+      ' · '+result.sets.map(set=>set.name+': '+collisionLabels[set.status]+(set.minClearanceMm===null?'':' ('+(!set.complete?'partial: ':set.minClearanceExact?'':'≥ ')+set.minClearanceMm.toFixed(2)+' mm)')).join(' · ');
     $('collision-pose-status').dataset.collision=result.status;
     if($('collision-live').checked){
       $('collision-status').textContent='Live collision: '+collisionLabels[result.status]+(result.complete?'':' · incomplete');
