@@ -510,7 +510,7 @@
   <p>PS-style: left-drag selection, middle-drag rotation, Shift+middle pan, Ctrl+middle zoom; right click opens context menu, right drag pans. Orbit first: left-drag rotates; Ctrl/Shift+left-drag selects a box. Touch uses orbit and pinch.</p>
   <fieldset><legend>Selection filters</legend><div id="viewer-filter-options"><label><input type="checkbox" value="robot"> Robots / links</label><label><input type="checkbox" value="equipment"> Modeled equipment / tooling</label><label><input type="checkbox" value="geometry"> Other imported geometry</label><label><input type="checkbox" value="location"> Taught locations</label></div><div class="property-buttons"><button id="viewer-filter-all" type="button">Select All Types</button><button id="viewer-filter-none" type="button">Select None</button></div></fieldset>
   <div class="viewer-colors"><label>Hover preview <input type="color" id="viewer-hover-color"></label><label>Selection <input type="color" id="viewer-selection-color"></label></div>
-  <p>Settings are local to this browser. Filtering does not change object visibility or collision coverage. Snap and On Edge use tessellated triangles; exact CAD faces and edges are unavailable.</p>
+  <p>Settings are local to this browser. Display commands are temporary: Display All clears blanking/isolation, but saved Object Viewer visibility remains authoritative. Filtering and blanking do not change collision coverage. Snap and On Edge use tessellated triangles; exact CAD faces and edges are unavailable.</p>
   <div class="dialog-actions"><button id="viewer-settings-reset" type="button">Restore defaults</button><button value="close" class="primary">Done</button></div>
  </form>
 </dialog>

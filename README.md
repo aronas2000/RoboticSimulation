@@ -77,3 +77,5 @@ An optional private fixture test can be run with `JT_TEST_FILE=/path/to/model.jt
 - [Three.js](https://threejs.org/) and [Vite](https://vite.dev/).
 
 The [PS-style ribbon and command architecture](docs/RIBBON_COMMANDS.md) organizes existing engineering tools into task-focused tabs, searchable commands and customizable Quick Access. UI preferences are local, not Study data.
+
+See [Graphic Viewer navigation and selection](docs/GRAPHIC_VIEWER.md) for the PS-style mouse profile, view commands, picking behavior, multi-selection, and display mask limitations.

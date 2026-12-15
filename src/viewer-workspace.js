@@ -71,15 +71,16 @@ export class ViewerWorkspace{
  }
  refresh(){
   const viewport=this.getViewport(),selection=this.getSelection(),objects=selection.filter(t=>t.kind!=='location'),p=this.preferences;
-  for(const mode of NAV_MODES){const b=$('viewer-'+mode);b.disabled=!viewport;b.setAttribute('aria-pressed',String(this.mode===mode));}
+  for(const mode of NAV_MODES){const b=$('viewer-'+mode);b.disabled=!viewport||!!viewport.framePickMode;b.setAttribute('aria-pressed',String(this.mode===mode));}
   for(const projection of ['perspective','orthographic']){const b=$('viewer-'+projection);b.disabled=!viewport;b.setAttribute('aria-pressed',String(p.projection===projection));}
   for(const id of ['viewer-display','viewer-blank','viewer-display-only','viewer-toggle-display'])$(id).disabled=!viewport||!objects.length||viewport.framePickMode;
   $('viewer-display-all').disabled=!viewport||(!viewport.displayBlanked?.length&&!viewport.displayIsolated);
   $('viewer-select-all').disabled=!viewport||!p.filters.length||viewport.framePickMode;
-  $('viewer-clear-selection').disabled=!selection.length;
+  $('viewer-clear-selection').disabled=!selection.length||!!viewport?.framePickMode;
+  for(const id of ['fit-all','view-iso','view-top','view-bottom','view-front','view-rear','view-left','view-right'])$(id).disabled=!viewport;
   $('viewer-filter-button').textContent='Filter '+p.filters.length+'/'+PICK_FILTERS.length;
   const display=viewport?.displayIsolated?' · Isolated':viewport?.displayBlanked?.length?' · View blanking':'';
-  $('viewer-status').textContent=this.mode.charAt(0).toUpperCase()+this.mode.slice(1)+' · '+p.projection+' · '+selection.length+' selected'+display+' · '+$('pick-level').selectedOptions[0]?.textContent+' / '+$('pick-intent').selectedOptions[0]?.textContent;
+  $('viewer-status').textContent=(viewport?.framePickMode?'Frame pick':this.mode.charAt(0).toUpperCase()+this.mode.slice(1))+' · '+p.projection+' · '+selection.length+' selected'+display+' · '+$('pick-level').selectedOptions[0]?.textContent+' / '+$('pick-intent').selectedOptions[0]?.textContent;
   $('viewer-help').textContent=(p.profile==='ps'?'Left drag: box select · Middle drag: rotate':'Left drag: orbit · Ctrl/Shift+left drag: box select')+' · Right drag: pan · Wheel: zoom';
   this.registry.refresh();
  }

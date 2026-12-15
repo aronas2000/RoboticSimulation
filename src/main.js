@@ -31,7 +31,7 @@ import { selectLocations, selectedLocations, moveLocations, reverseLocations, in
 import { trackDrag, WorkspaceLayout } from './workspace-layout.js';
 import { CommandRegistry, mountCommandWorkspace } from './command-workspace.js';
 import { shortcutCommand } from './command-catalog.js';
-import { selectionKey,uniqueSelection,updateSceneSelection } from './viewer-interactions.js';
+import { selectionKey,updateSceneSelection } from './viewer-interactions.js';
 import { ViewerWorkspace } from './viewer-workspace.js';
 
 const $ = id => document.getElementById(id);
@@ -1315,7 +1315,7 @@ document.addEventListener('keydown', event => {
   if(workspace&&!mod&&event.key==='Escape'){
     if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
     if($('selection-actions').matches(':popover-open')||$('quick-access-menu').matches(':popover-open'))return;
-    if(!editingText){viewport?.cancelPointerGesture?.();if(viewerWorkspace?.mode!=='select'){viewerWorkspace?.setMode('select');return;}clearSelection();}
+    if(!editingText){const cancelled=viewport?.cancelPointerGesture?.();if(cancelled)return;if(viewerWorkspace?.mode!=='select'){viewerWorkspace?.setMode('select');return;}clearSelection();}
     return;
   }
   if(workspace&&mod&&!editingText&&key==='a'&&!event.shiftKey&&selection?.kind==='location'&&activePath.targets.length){
@@ -1609,7 +1609,7 @@ function selectObject(id,path='') {
  ['x','y','z','a','b','c'].forEach((key,i)=>{$(`asset-${key}`).value=i<3?asset.position[i]:asset.rotation[i-3];});
  renderEquipmentProperties(asset);
 }
-function equipmentTreeMarkup(asset,selectedObject,filter,attached=false){
+function equipmentTreeMarkup(asset,filter,attached=false){
  let html='';
   const entry=viewport?.assets.get(asset.id);const open=expandedFiles.has(asset.id)||filter;
   html+=`<div class="object-file ${attached?'attached-equipment-file':''}"><div class="object-row ${isSceneSelected({kind:'asset',id:asset.id,path:''})?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.attachment?'Attached · ':''}${escape(asset.equipment?EQUIPMENT_CATEGORIES[asset.equipment.category]:(asset.format??'geometry').toUpperCase())}</small></div>`;
@@ -1633,8 +1633,6 @@ function equipmentTreeMarkup(asset,selectedObject,filter,attached=false){
 function renderObjects() {
  const filter=$('object-filter').value.trim().toLowerCase();
  const local = definition(project);
- const selectedRobot = selection?.kind === 'robot' ? selection : null;
- const selectedObject = selection?.kind === 'asset' ? selection : null;
  let html = '';
  for (const robot of studyRobots()) {
    const id = robotId(robot);
@@ -1663,9 +1661,9 @@ function renderObjects() {
        <button type="button" class="robot-row" aria-label="${linkName(link)} of ${name}" aria-pressed="${linkSelected}">${icon('cube')}<span class="node-label">${linkName(link)}</span></button>
      </div>`;
    }
-   for(const asset of matchesRobot?attachments:matchingAttachments)html+=equipmentTreeMarkup(asset,selectedObject,filter,true);
+   for(const asset of matchesRobot?attachments:matchingAttachments)html+=equipmentTreeMarkup(asset,filter,true);
  }
- for(const asset of project.geometry??[])if(!asset.attachment)html+=equipmentTreeMarkup(asset,selectedObject,filter);
+ for(const asset of project.geometry??[])if(!asset.attachment)html+=equipmentTreeMarkup(asset,filter);
  if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
  $('object-tree').innerHTML=html;
  $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.geometry?.filter(asset=>asset.attachment).length??0} attached · ${activePath.targets.length} locations`;
@@ -1814,7 +1812,7 @@ for (const [id, field] of [['pick-level', 'pickLevel'], ['pick-intent', 'pickInt
   $(id).onchange = event => {
     if (!viewport) return;
     viewport[field] = event.target.value;
-    viewport.clearPickPreview();
+    viewport.clearPickPreview();viewerWorkspace?.refresh();
   };
 }
 function operationRow(button) {
@@ -1979,6 +1977,7 @@ function showSelectionActions(target, event) {
     return;
   }
   if(!isSceneSelected(target))handleViewportPick(target);
+  else if(target.reference){project.pickReference=target.reference;renderPickReference();persist();}
   const actions = [];
   if(sceneSelections.length>1){
     for(const [label,id] of [['Fit Selection','viewport-fit-selection'],['Blank Selected','viewer-blank'],['Display Selected','viewer-display'],['Display Only','viewer-display-only'],['Toggle Display','viewer-toggle-display'],['Clear Selection','viewer-clear-selection']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
@@ -2670,7 +2669,7 @@ function frameParent(kind){
 function closeFrameBuilder(){
  if(!frameDraft)return;
  frameDraft=null;$('frame-builder').hidden=true;
- if(viewport){viewport.framePickMode=false;viewport.showFrameConstruction();}
+ if(viewport){viewport.framePickMode=false;viewport.showFrameConstruction();viewerWorkspace?.refresh();}
 }
 function frameBuilderError(message){
  $('frame-builder-error').textContent=message;$('frame-builder-error').hidden=false;
@@ -2716,7 +2715,7 @@ function openFrameBuilder({kind='tool',id='',name='',reference}={}){
  $('frame-builder-active').checked=true;
  $('frame-builder-size').value='180';
  $('frame-builder').hidden=false;
- viewport.framePickMode=true;
+ viewport.framePickMode=true;viewerWorkspace?.setMode('select');viewerWorkspace?.refresh();
  renderFrameBuilder();
  if(reference)captureFrameReference(reference);
  $('frame-builder-name').focus();
@@ -2881,7 +2880,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
  if(welcome){closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
- else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
+ else { renderOperations(); requestAnimationFrame(()=>{viewport?.resize();viewport?.fit('iso');viewerWorkspace?.refresh();}); }
  commandWorkspace?.closeSearch();commandWorkspace?.refresh();
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});

@@ -168,7 +168,7 @@ export class Viewport {
     let gesture=null;
     const fingers=new Set();
     const clearBox=()=>{if(rectangle)rectangle.hidden=true;};
-    const cancel=()=>{gesture=null;clearBox();this.clearPickPreview();};
+    const cancel=()=>{const active=!!gesture;gesture=null;clearBox();this.clearPickPreview();return active;};
     this.cancelPointerGesture=cancel;
     const pos=e=>({x:e.clientX,y:e.clientY});
     const draw=rect=>{
@@ -747,12 +747,13 @@ export class Viewport {
     const orthographic=projection==='orthographic',old=this.camera;
     if(Boolean(old.isOrthographicCamera)===orthographic)return;
     const distance=Math.max(.01,old.position.distanceTo(this.controls.target));
-    const rect=this.element.getBoundingClientRect(),aspect=Math.max(.001,rect.width/Math.max(1,rect.height));
+    const rect=this.element.getBoundingClientRect(),aspect=rect.width>0&&rect.height>0?rect.width/rect.height:1;
     const fov=37,viewHeight=old.isOrthographicCamera?(old.top-old.bottom)/old.zoom:2*distance*Math.tan(THREE.MathUtils.degToRad(old.fov/2))/old.zoom;
     const camera=orthographic?new THREE.OrthographicCamera(-viewHeight*aspect/2,viewHeight*aspect/2,viewHeight/2,-viewHeight/2,old.near,old.far):new THREE.PerspectiveCamera(fov,aspect,old.near,old.far);
     camera.up.copy(old.up);camera.position.copy(old.position);camera.quaternion.copy(old.quaternion);camera.layers.mask=old.layers.mask;
     if(orthographic)this.orthoHeight=viewHeight;
     else camera.position.copy(this.controls.target).add(old.position.clone().sub(this.controls.target).normalize().multiplyScalar(viewHeight/(2*Math.tan(THREE.MathUtils.degToRad(fov/2)))));
+    const nextDistance=camera.position.distanceTo(this.controls.target);camera.near=Math.max(.0001,Math.min(old.near,nextDistance/1000));camera.far=Math.max(old.far,nextDistance*20);camera.updateProjectionMatrix();
     this.camera=camera;this.controls.object=camera;this.controls.update();this.resize();
   }
 
@@ -760,7 +761,8 @@ export class Viewport {
     const center=bounds.getCenter(new THREE.Vector3());
     const size=bounds.getSize(new THREE.Vector3());
     const radius=Math.max(size.length()/2,.005);
-    const aspect=this.camera.isOrthographicCamera?Math.max(.001,(this.camera.right-this.camera.left)/(this.camera.top-this.camera.bottom)):this.camera.aspect;
+    const rawAspect=this.camera.isOrthographicCamera?(this.camera.right-this.camera.left)/(this.camera.top-this.camera.bottom):this.camera.aspect;
+    const aspect=Number.isFinite(rawAspect)&&rawAspect>.01?rawAspect:1;
     const distance=radius/Math.sin(THREE.MathUtils.degToRad((this.camera.fov??37)/2))/Math.min(1,aspect)*1.12;
     this.controls.minDistance=Math.max(.001,Math.min(.7,distance*.2));
     this.controls.maxDistance=Math.max(5000,distance*10);
@@ -955,7 +957,8 @@ export class Viewport {
   }
 
   resize() {
-    const {width,height}=this.element.getBoundingClientRect(),aspect=Math.max(.001,width/Math.max(1,height));
+    const {width,height}=this.element.getBoundingClientRect();if(width<1||height<1)return;
+    const aspect=width/height;
     if(this.camera.isOrthographicCamera){
       const h=this.orthoHeight??4;this.camera.top=h/2;this.camera.bottom=-h/2;this.camera.right=h*aspect/2;this.camera.left=-this.camera.right;
     }else this.camera.aspect=aspect;
