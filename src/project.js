@@ -8,6 +8,7 @@ import { validateOlpSettings, validateOlpLocation } from './olp-settings.js';
 import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
 import { validateEquipmentAssets } from './equipment.js';
 import {validateTreeLayout,remapTreeLayout,treeRefKey} from './tree-layout.js';
+import {validateSequence,remapSequence,ownerKey as sequenceOwnerKey} from './sequence-model.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -165,6 +166,10 @@ export function validateProject(input, resolveResource = robotResource) {
     if(!hasPaths)throw Error('Viewer hierarchy requires Study version 5.');
     result.treeLayout=validateTreeLayout(input.treeLayout,result);
   }
+  if(input.sequence!==undefined){
+    if(!hasPaths)throw Error('Sequence Editor requires Study version 5.');
+    result.sequence=validateSequence(input.sequence,result);
+  }
   return result;
 }
 
@@ -215,7 +220,7 @@ export function duplicateStudy(input,name,resolveResource) {
  const project=upgradeProject(structuredClone(input),resolveResource);
  project.name=name.trim();project.worldFrameId=crypto.randomUUID();
  const oldMechanismId = project.mechanismId;
- const robotIds=new Map(),pathIds=new Map();
+ const robotIds=new Map(),pathIds=new Map(),sequencePathIds=new Map();
  if (oldMechanismId) {project.mechanismId = crypto.randomUUID();robotIds.set(oldMechanismId,project.mechanismId);}
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
@@ -231,12 +236,13 @@ export function duplicateStudy(input,name,resolveResource) {
    if (anchor?.kind === 'robot' && anchor.id === originalId) anchor.id = robot.id;
   }
   for (const path of robot.paths ?? [robot]) {
-   if (robot.paths){const key=treeRefKey({kind:'path',robotId:originalOwner,id:path.id});path.id=crypto.randomUUID();pathIds.set(key,path.id);}
+   if (robot.paths){const key=treeRefKey({kind:'path',robotId:originalOwner,id:path.id}),sequenceKey=sequenceOwnerKey(originalOwner,path.id);path.id=crypto.randomUUID();pathIds.set(key,path.id);sequencePathIds.set(sequenceKey,path.id);}
    path.targets.forEach(target => { target.id = crypto.randomUUID(); });
   }
  }
  for(const asset of project.geometry)if(asset.attachment)asset.attachment.robotId=robotIds.get(asset.attachment.robotId)??asset.attachment.robotId;
  if(project.collisionSets)project.collisionSets=remapCollisionSets(project.collisionSets,robotIds,assets);
  if(project.treeLayout)project.treeLayout=remapTreeLayout(project.treeLayout,robotIds,assets,pathIds);
+ if(project.sequence)project.sequence=remapSequence(project.sequence,robotIds,sequencePathIds);
  return validateProject(project,resolveResource);
 }

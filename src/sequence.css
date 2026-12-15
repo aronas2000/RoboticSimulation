@@ -1,0 +1,47 @@
+/* PS-style sequence editor. All timing values are estimated simulation seconds. */
+#sequence-editor{min-width:0;min-height:0;overflow:hidden}
+#sequence-duration{margin-left:auto;color:var(--cyan);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sequence-tools,.sequence-transport{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 6px;border-bottom:1px solid var(--border);flex:none}
+#sequence-editor button,#sequence-editor select,#sequence-editor input:not([type=range]),#sequence-step-dialog select,#sequence-step-dialog input{background:var(--graphite);color:var(--aluminum);border:1px solid var(--border);border-radius:3px;font-size:11px;padding:4px 6px;min-width:0}
+#sequence-editor button:disabled{opacity:.45}
+#sequence-editor button:not(:disabled):hover{border-color:var(--cyan);color:var(--cyan)}
+#sequence-editor .sequence-primary{border-color:#3a7689;color:var(--cyan);background:var(--selected)}
+.sequence-divider{height:20px;border-left:1px solid var(--border);margin:0 2px}
+.sequence-transport label,.sequence-transport form{display:flex;gap:4px;align-items:center;font-size:11px;white-space:nowrap;margin:0}
+#sequence-timeline{flex:1 1 100px;min-width:80px;accent-color:var(--cyan)}
+#sequence-jump-time{width:76px}
+#sequence-clock{font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sequence-statusbar{display:flex;gap:10px;justify-content:space-between;flex:none;padding:4px 8px;font-size:11px;background:var(--graphite);border-bottom:1px solid var(--border)}
+#sequence-status{color:var(--muted);overflow-wrap:anywhere}#sequence-status.error,#sequence-step-error{color:#ff727c}#sequence-events{color:var(--cyan);max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sequence-body{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.3fr);flex:1;min-height:0;overflow:auto}
+.sequence-table-wrap,.sequence-chart-wrap{min-width:0;min-height:0;overflow:auto}
+.sequence-table-wrap{border-right:1px solid var(--border)}
+.sequence-table{border-collapse:collapse;min-width:100%;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sequence-table th{position:sticky;top:0;background:var(--graphite);color:var(--muted);text-align:left;z-index:1;font-weight:500}
+.sequence-table th,.sequence-table td{padding:3px 6px;border-bottom:1px solid var(--border);border-right:1px solid var(--border)}
+.sequence-table td{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.sequence-table tr.selected{background:var(--selected)}.sequence-table tr.running{box-shadow:inset 3px 0 var(--cyan)}.sequence-table tr.sequence-error{color:#ff8c94;background:#672a3038}
+#sequence-editor .sequence-row-select{padding:2px 5px}
+.sequence-placeholder{font-size:11px;color:var(--muted);padding:9px;margin:0}
+.sequence-chart-wrap{background:var(--slate)}
+#sequence-gantt svg{display:block;max-width:none;flex:none;font:10px system-ui}
+.sequence-lane{fill:#18232e}.sequence-lane.odd{fill:#202c38}
+.sequence-gridline{stroke:#435362;stroke-opacity:.55;stroke-width:1}
+.sequence-axis-text,.sequence-lane-name{fill:#a9bbc9}.sequence-lane-name{font-weight:600}
+.sequence-wait-span{fill:#8996a5;opacity:.65}
+.sequence-edge{fill:none;stroke:#92a5b5;stroke-width:1.2;opacity:.8}.sequence-edge.signal{stroke:#d9bc72;stroke-dasharray:4 3}
+.sequence-bar{cursor:pointer}.sequence-bar-label{fill:#101820;font-size:10px;pointer-events:none}
+.sequence-bar.critical>:is(rect,path){stroke:#f5d27b;stroke-width:1.5}
+.sequence-bar.selected>:is(rect,path),.sequence-bar:focus-visible>:is(rect,path){stroke:#fff;stroke-width:2}
+.sequence-cursor{stroke:#00d8ff;stroke-width:1.5;pointer-events:none}
+.sequence-legend{display:flex;gap:8px;flex-wrap:wrap;font-size:10px;padding:5px 8px;color:var(--muted)}
+.sequence-note{flex:none;margin:0;padding:3px 7px;color:var(--muted);font-size:10px;border-top:1px solid var(--border)}
+#sequence-step-dialog{width:min(570px,92vw);max-height:88dvh;overflow:auto}
+#sequence-step-form{display:grid;gap:8px}
+#sequence-step-form h2{margin:0;font-size:16px}
+#sequence-step-form>label{display:grid;gap:4px;font-size:12px}
+#sequence-step-after{min-height:108px;width:100%}
+#sequence-step-error{margin:0;font-size:12px}
+#viewport[data-sequence-preview=true]::after{content:"CELL SEQUENCE PREVIEW · NOT COLLISION VERIFIED";position:absolute;z-index:5;top:2px;right:5px;background:#372f19ed;color:#ffdb84;border:1px solid #98783b;padding:4px 6px;font:10px system-ui;pointer-events:none}
+@media(max-width:950px){.sequence-body{display:flex;flex-direction:column}.sequence-table-wrap,.sequence-chart-wrap{min-height:130px;flex:1 1 auto}.sequence-table-wrap{border-right:0;border-bottom:1px solid var(--border)}}
+@media(max-width:760px){#sequence-editor .sequence-tools,#sequence-editor .sequence-transport{flex-wrap:nowrap;overflow-x:auto}.sequence-statusbar{flex-direction:column;gap:2px}#sequence-events{max-width:100%}}

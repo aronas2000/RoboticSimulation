@@ -6,7 +6,7 @@ const read=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return 
 const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const inside=(r,x,y)=>r.width>0&&r.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
-const IDS={operations:'operations-viewer',objects:'objects-viewer',properties:'properties-viewer',path:'path-editor'};
+const IDS={operations:'operations-viewer',objects:'objects-viewer',properties:'properties-viewer',path:'path-editor',sequence:'sequence-editor'};
 const ZONE={left:'Left',right:'Right',bottom:'Bottom'};
 const TOOL={navigation:'Navigation commands',display:'Display commands',view:'View direction',pick:'Pick level and intent',selection:'Selection commands',filters:'Selection filters'};
 export function trackDrag(handle,begin,move,finish=()=>{}){

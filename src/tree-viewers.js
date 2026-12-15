@@ -301,6 +301,7 @@ export class TreeViewers{
   const actions=[];
   if(n.owner&&s.multi.size<=1)actions.push(['Set Current Operation',()=>this.activateOperation(n.owner)]);
   if(type==='operations'&&!this.registry.state('path-load-selected')?.disabled)actions.push(['Load in Path Editor',()=>this.registry.execute('path-load-selected')]);
+  if(type==='operations'&&!this.registry.state('sequence-add-selected')?.disabled)actions.push(['Add to Sequence',()=>this.registry.execute('sequence-add-selected')]);
   for(const id of [create,rename,move,remove,expand,collapse])if(!this.registry.state(id)?.disabled)actions.push([this.registry.state(id).label,()=>this.registry.execute(id)]);
   if(actions.length)this.showMenu(n.label,actions,event,anchor);
  }

@@ -89,3 +89,5 @@ See [Robot Center and Teach Pendant](docs/ROBOT_CENTER.md) for coordinate-system
 See [Placement Manipulator](docs/PLACEMENT_MANIPULATOR.md) for reference frames, 3D handles, ghost previews, numeric placement, snapping and undo/redo.
 
 See [Advanced Docking and Workspace Customization](docs/WORKSPACE_DOCKING.md) for dock zones, floating viewers, auto-hide and workspace layout profiles.
+
+See [Sequence Editor](docs/SEQUENCE_EDITOR.md) for multi-robot operation scheduling, event dependencies and coordinated preview.

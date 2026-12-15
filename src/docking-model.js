@@ -4,6 +4,7 @@ export const DOCK_PANELS=Object.freeze({
  objects:{title:'Object Viewer',zone:'right',size:300,width:380,height:500},
  properties:{title:'Properties',zone:'right',size:300,width:370,height:460},
  path:{title:'Path Editor',zone:'bottom',size:260,width:760,height:400},
+ sequence:{title:'Sequence Editor',zone:'bottom',size:300,width:1000,height:460,visible:false},
 });
 export const PANEL_IDS=Object.freeze(Object.keys(DOCK_PANELS));
 export const DOCK_ZONES=Object.freeze(['left','right','bottom']);
@@ -17,11 +18,11 @@ export function normalizeToolbar(input){
 }
 function panelDefaults(id){
  const d=DOCK_PANELS[id];
- return {zone:d.zone,visible:true,mode:'docked',float:{x:.55,y:.12,width:d.width,height:d.height}};
+ return {zone:d.zone,visible:d.visible!==false,mode:'docked',float:{x:.55,y:.12,width:d.width,height:d.height}};
 }
 export function defaultLayout(){
  return {version:2,compact:true,panels:Object.fromEntries(PANEL_IDS.map(id=>[id,panelDefaults(id)])),
-  zones:{left:[{id:'operations',tabs:['operations'],active:'operations'}],right:[{id:'objects',tabs:['objects'],active:'objects'},{id:'properties',tabs:['properties'],active:'properties'}],bottom:[{id:'path',tabs:['path'],active:'path'}]},
+  zones:{left:[{id:'operations',tabs:['operations'],active:'operations'}],right:[{id:'objects',tabs:['objects'],active:'objects'},{id:'properties',tabs:['properties'],active:'properties'}],bottom:[{id:'path',tabs:['path','sequence'],active:'path'}]},
   sizes:{left:220,right:300,bottom:260},weights:{left:[1],right:[.62,.38],bottom:[1]},toolbar:normalizeToolbar()};
 }
 export function normalizeLayout(input){
@@ -33,7 +34,7 @@ export function normalizeLayout(input){
  for(const id of PANEL_IDS){
   const d=base.panels[id],p=legacy?input[id]:input.panels?.[id];
   const f=p?.float;
-  out.panels[id]={zone:DOCK_ZONES.includes(p?.zone)?p.zone:d.zone,visible:p?.visible!==false,mode:['docked','floating','auto'].includes(p?.mode)?p.mode:'docked',
+  out.panels[id]={zone:DOCK_ZONES.includes(p?.zone)?p.zone:d.zone,visible:typeof p?.visible==='boolean'?p.visible:d.visible,mode:['docked','floating','auto'].includes(p?.mode)?p.mode:'docked',
    float:{x:num(f?.x,d.float.x,0,1),y:num(f?.y,d.float.y,0,1),width:num(f?.width,d.float.width,220,1600),height:num(f?.height,d.float.height,180,1200)}};
  }
  const groupIds=new Set();
@@ -54,7 +55,11 @@ export function normalizeLayout(input){
   }
   for(const id of PANEL_IDS){
    const p=out.panels[id];
-   if(p.zone===zone&&p.mode==='docked'&&!seen.has(id)){let key=id;while(groupIds.has(key))key+='-x';groups.push({id:key,tabs:[id],active:id});groupIds.add(key);seen.add(id);}
+   if(p.zone===zone&&p.mode==='docked'&&!seen.has(id)){
+    if(id==='sequence'&&zone==='bottom'&&(legacy||!input.panels?.sequence)){
+     const pathGroup=groups.find(g=>g.tabs.includes('path'));if(pathGroup){pathGroup.tabs.push(id);seen.add(id);continue;}
+    }
+    let key=id;while(groupIds.has(key))key+='-x';groups.push({id:key,tabs:[id],active:id});groupIds.add(key);seen.add(id);}
   }
   out.zones[zone]=groups;
   const previous=legacy?(zone==='left'?input.operations?.size:zone==='right'?input.objects?.size:input.path?.size):input.sizes?.[zone];

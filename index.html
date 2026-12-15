@@ -134,6 +134,7 @@
  <button id="welcome-button" class="welcome-ribbon-button">Welcome</button>
 </div>
 <div hidden><input id="properties-toggle" type="checkbox" checked aria-controls="properties-viewer"><button type="button" id="show-all-viewers">Show All Viewers</button><button type="button" id="open-workspace-layouts">Workspace Layouts</button></div>
+<div hidden><input type="checkbox" id="sequence-toggle" aria-controls="sequence-editor"><button type="button" id="open-sequence-editor">Sequence Editor</button></div>
 <div id="viewer-command-targets" hidden><button type="button" id="viewer-select">Select</button><button type="button" id="viewer-rotate">Rotate</button><button type="button" id="viewer-pan">Pan</button><button type="button" id="viewer-zoom">Zoom</button><button type="button" id="viewer-perspective">Perspective</button><button type="button" id="viewer-orthographic">Orthographic</button><button type="button" id="view-bottom">Bottom View</button><button type="button" id="view-rear">Rear View</button><button type="button" id="view-left">Left View</button><button type="button" id="view-right">Right View</button><button type="button" id="viewer-display">Display Selected</button><button type="button" id="viewer-blank">Blank Selected</button><button type="button" id="viewer-display-only">Display Only</button><button type="button" id="viewer-display-all">Display All</button><button type="button" id="viewer-toggle-display">Toggle Display</button><button type="button" id="viewer-select-all">Select All Visible</button><button type="button" id="viewer-clear-selection">Clear Selection</button><button type="button" id="viewer-settings-open">Graphic Viewer Settings</button><button type="button" id="viewer-toolbar-reset">Reset Graphic Toolbar</button></div>
 <div id="tree-command-targets" hidden><button type="button" id="object-new-folder">New Object Group</button><button type="button" id="object-rename">Rename Object</button><button type="button" id="object-delete-folder">Ungroup Objects</button><button type="button" id="object-move-folder">Move Object to Group</button><button type="button" id="object-expand-all">Expand Object Tree</button><button type="button" id="object-collapse-all">Collapse Object Tree</button><button type="button" id="operation-new-compound">New Compound Operation</button><button type="button" id="operation-rename-tree">Rename Operation</button><button type="button" id="operation-delete-compound">Ungroup Compound Operation</button><button type="button" id="operation-move-folder">Move to Compound Operation</button><button type="button" id="operation-expand-all">Expand Operation Tree</button><button type="button" id="operation-collapse-all">Collapse Operation Tree</button></div>
 <div id="path-editor-command-targets" hidden><button type="button" id="path-load-operations">Load Operations</button><button type="button" id="path-load-selected">Load Selected Operations</button><button type="button" id="path-unload-others">Unload Other Operations</button><button type="button" id="path-expand-all">Expand Path Rows</button><button type="button" id="path-collapse-all">Collapse Path Rows</button><button type="button" id="path-columns">Path Editor Columns</button><button type="button" id="path-copy-cells">Copy Cells</button><button type="button" id="path-paste-cells">Paste Cells</button><button type="button" id="path-add-by-pick">Add Location by Pick</button><button type="button" id="path-cancel-pick">Cancel Location Pick</button><button type="button" id="simulation-selected-range">Play Selected Range</button></div>
@@ -322,10 +323,46 @@
   <div class="dialog-actions"><button id="cancel-location-offset" type="button">Cancel</button><button type="submit" class="primary">Apply offset</button></div>
  </form>
 </dialog>
+<section id="sequence-editor" class="dock sequence-dock" hidden aria-label="Sequence Editor">
+ <div class="dock-title"><strong>Sequence Editor</strong><span id="sequence-duration">Unscheduled</span><button type="button" class="dock-hide" id="hide-sequence-panel" aria-label="Hide Sequence Editor" title="Hide Sequence Editor">×</button></div>
+ <div class="sequence-tools" role="group" aria-label="Sequence editing commands">
+  <button type="button" id="sequence-add-operation">+ Operation</button><button type="button" id="sequence-add-selected">Add selected operations</button><button type="button" id="sequence-add-wait">+ Wait</button><button type="button" id="sequence-add-signal">+ Set event</button><button type="button" id="sequence-add-await">+ Wait event</button>
+  <span class="sequence-divider"></span><button type="button" id="sequence-edit">Edit…</button><button type="button" id="sequence-delete">Remove</button><button type="button" id="sequence-up" aria-label="Move step up">↑</button><button type="button" id="sequence-down" aria-label="Move step down">↓</button><button type="button" id="sequence-undo">Undo</button><button type="button" id="sequence-redo">Redo</button><button type="button" id="sequence-compile" class="sequence-primary">Build schedule</button>
+ </div>
+ <div class="sequence-transport" role="group" aria-label="Coordinated simulation controls">
+  <button type="button" id="sequence-prev" aria-label="Previous operation boundary">|◀</button><button type="button" id="sequence-play">Play</button><button type="button" id="sequence-stop">Stop / restore</button><button type="button" id="sequence-next" aria-label="Next operation boundary">▶|</button>
+  <output id="sequence-clock">0.00 / 0.00 s</output><input type="range" id="sequence-timeline" min="0" max="1" step=".001" value="0" aria-label="Sequence simulation time">
+  <label>Speed <select id="sequence-rate"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+  <form id="sequence-jump"><label>Time (s) <input type="number" id="sequence-jump-time" min="0" max="0" step="any" value="0" required></label><button type="submit" id="sequence-jump-button">Jump</button></form>
+  <label>Zoom <select id="sequence-zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+ </div>
+ <div class="sequence-statusbar"><span id="sequence-status" role="status" aria-live="polite">Add operations and synchronization steps, then build the schedule.</span><span id="sequence-events">Events: —</span></div>
+ <div class="sequence-body">
+  <div class="sequence-table-wrap"><table class="sequence-table" aria-label="Sequence steps and timing"><thead><tr><th>#</th><th>Step</th><th>Robot / lane</th><th>Type</th><th>Operation / event</th><th>After</th><th>Delay (s)</th><th>Start (s)</th><th>End (s)</th></tr></thead><tbody id="sequence-rows"></tbody></table><p id="sequence-empty" class="sequence-placeholder">No steps. Add a robot operation, timed wait, or synchronization event.</p></div>
+  <div class="sequence-chart-wrap"><div id="sequence-gantt"></div><div class="sequence-legend"><span>■ Operation / timed wait</span><span>◆ Event</span><span>━ Dependency</span><span>┄ Event dependency / waiting</span><span>Outline: critical chain</span></div></div>
+ </div>
+ <p class="sequence-note">Same-lane steps execute in list order. Independent lanes may overlap. Events are one-shot simulated synchronization, not PLC I/O. Visual preview does not certify coordinated collisions or hardware timing.</p>
+</section>
 </main>
 <footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span id="verification-status" aria-live="polite"></span><span id="collision-status"></span><span>WORLD · mm / degrees</span></footer>
 </div>
 </div>
+<dialog id="sequence-step-dialog" class="study-dialog sequence-step-dialog" aria-labelledby="sequence-step-title">
+ <form id="sequence-step-form">
+ <h2 id="sequence-step-title">Sequence step</h2>
+ <label>Type <select id="sequence-step-kind"><option value="operation">Robot operation</option><option value="wait">Timed wait</option><option value="signal">Set event</option><option value="await">Wait for event</option></select></label>
+ <label>Robot / lane <select id="sequence-step-robot"></select></label>
+ <label id="sequence-path-field">Operation <select id="sequence-step-path"></select></label>
+ <label>Name <input id="sequence-step-name" maxlength="64" placeholder="Defaults to operation or event name"></label>
+ <label>Start delay (s) <input type="number" id="sequence-step-delay" min="0" max="86400" step="any" value="0" required></label>
+ <label id="sequence-wait-field" hidden>Duration (s) <input type="number" id="sequence-step-seconds" min=".001" max="86400" step="any" value="1"></label>
+ <label id="sequence-signal-field" hidden>Event name <input id="sequence-step-signal" maxlength="40" pattern="[A-Za-z_][A-Za-z0-9_]{0,39}" placeholder="PART_READY"></label>
+ <label>Explicit prerequisites (Ctrl/⌘ or Shift to select multiple) <select id="sequence-step-after" multiple size="6" aria-label="Preceding sequence steps"></select></label>
+ <p class="sequence-note">The previous step in this robot lane is already a prerequisite. A wait event also depends on its unique matching set event.</p>
+ <p id="sequence-step-error" role="alert"></p>
+ <div class="dialog-actions"><button type="button" id="sequence-step-cancel">Cancel</button><button type="submit" class="primary">Apply step</button></div>
+ </form>
+</dialog>
 <dialog id="workspace-layout-dialog" class="study-dialog workspace-layout-dialog" aria-labelledby="workspace-layout-title">
  <div class="dialog-heading"><h2 id="workspace-layout-title">Workspace Layouts</h2><button type="button" id="workspace-layout-close" aria-label="Close workspace layouts">×</button></div>
  <p class="workspace-layout-note">Drag viewer title bars or tabs. Drop at an edge guide, the center of another viewer to stack, or its edge to split. Drop elsewhere to float. Docking menus provide the same actions without dragging.</p>
