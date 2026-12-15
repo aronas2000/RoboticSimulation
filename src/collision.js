@@ -1,8 +1,9 @@
 import {Matrix4,Vector3} from 'three';
 import {forward} from './robot.js';
 import {buildMeshBVH,meshView,queryMeshPair,CONTACT_METRES} from './mesh-bvh.js';
+import {scanContinuousPath} from './continuous-collision.js';
 
-export const COLLISION_LIMITS=Object.freeze({maxBodies:4000,maxPairs:12000,maxSamples:12000,maxPairChecks:1500000,maxTriangles:1000000,maxVertices:1500000,maxNarrowChecks:5000000,maxPoseNarrowChecks:100000,step:2});
+export const COLLISION_LIMITS=Object.freeze({maxBodies:4000,maxPairs:12000,maxSamples:12000,maxPairChecks:1500000,maxTriangles:1000000,maxVertices:1500000,maxNarrowChecks:5000000,maxPoseNarrowChecks:100000,step:2,maxSweepDepth:24,minSweepMotionMm:.001,maxSweepPreviewBodies:128,maxSweepPreviewBoxes:4000,maxSweepPreviewIntervals:4096});
 const identity=()=>new Matrix4();
 const vec=a=>new Vector3(...a);
 const matrix=a=>new Matrix4().fromArray(a);
@@ -120,12 +121,20 @@ export function prepareCollisionScene(scene,sets,{maxPairs=COLLISION_LIMITS.maxP
  }
  return {scene,sets:prepared,staticBounds,pairCount,trees:new Map(),staticViews:new Map()};
 }
-export function evaluateCollisionPose(prepared,joints,{budget={remaining:COLLISION_LIMITS.maxPoseNarrowChecks}}={}){
- const {scene,sets,staticBounds,trees,staticViews}=prepared;
+// Shared per-pose transforms, broad-phase bounds and lazy BVH views.
+export function collisionPoseContext(prepared,joints){
+ const {scene,staticBounds,trees,staticViews}=prepared;
  const fk=scene.model&&joints?forward(joints,0,scene.model):null;
- const transforms=scene.bodies.map(body=>bodyWorld(body,fk,scene.model));
- const boxes=scene.bodies.map((body,i)=>staticBounds[i]??orientedBounds(body.min,body.max,transforms[i]));
- const views=new Map();
+ const transforms=new Map(),boxes=new Map(),views=new Map();
+ function transform(i){
+  if(!transforms.has(i))transforms.set(i,bodyWorld(scene.bodies[i],fk,scene.model));
+  return transforms.get(i);
+ }
+ function box(i){
+  if(staticBounds[i])return staticBounds[i];
+  if(!boxes.has(i)){const body=scene.bodies[i];boxes.set(i,orientedBounds(body.min,body.max,transform(i)));}
+  return boxes.get(i);
+ }
  function view(i){
   const body=scene.bodies[i];
   if(!body.dynamic&&staticViews.has(i))return staticViews.get(i);
@@ -133,22 +142,36 @@ export function evaluateCollisionPose(prepared,joints,{budget={remaining:COLLISI
   const data=scene.meshes?.[body.meshIndex];
   if(!data)throw Error('Missing triangle geometry: '+(body.label??body.ownerId)+'.');
   if(!trees.has(body.meshIndex))trees.set(body.meshIndex,buildMeshBVH(data));
-  const result=meshView(trees.get(body.meshIndex),transforms[i].toArray());
+  const result=meshView(trees.get(body.meshIndex),transform(i).toArray());
   views.set(i,result);if(!body.dynamic)staticViews.set(i,result);
   return result;
  }
+ function probe(a,b,thresholdMm,budget){
+  if(!scene.meshes?.[scene.bodies[a].meshIndex]||!scene.meshes?.[scene.bodies[b].meshIndex])throw Error('Missing triangle geometry; mesh coverage is incomplete.');
+  const gap=boundClearance(box(a),box(b));
+  if(gap.lowerBoundMm>Math.max(thresholdMm,CONTACT_METRES*1000))return {complete:true,overlap:false,distanceMm:null,lowerBoundMm:gap.lowerBoundMm,triangles:null};
+  if(budget.remaining<=0)return {complete:false};
+  const result=queryMeshPair(view(a),view(b),thresholdMm,budget);
+  if(!result.complete)return result;
+  return {...result,lowerBoundMm:result.overlap?0:Math.max(gap.lowerBoundMm,result.lowerBoundMm)};
+ }
+ return {transform,box,probe};
+}
+export function evaluateCollisionPose(prepared,joints,{budget={remaining:COLLISION_LIMITS.maxPoseNarrowChecks}}={}){
+ const {scene,sets}=prepared;
+ const pose=collisionPoseContext(prepared,joints);
  const results=sets.map(({set,pairs,issues})=>{
   let min=null,closest=null,overlaps=0,near=0,exactMin=false;
   const witnesses=[],warnings=new Set(issues);
   for(const [a,b] of pairs){
-   const gap=boundClearance(boxes[a],boxes[b]);
+   const gap=boundClearance(pose.box(a),pose.box(b));
    let witness={a,b,lowerBoundMm:gap.lowerBoundMm,overlap:false,exact:false,triangles:null};
    if(!scene.meshes?.[scene.bodies[a].meshIndex]||!scene.meshes?.[scene.bodies[b].meshIndex]){
     warnings.add('Missing triangle geometry; mesh coverage is incomplete.');
    }else if(gap.lowerBoundMm<=Math.max(set.clearanceMm,CONTACT_METRES*1000)){
     if(budget.remaining<=0)warnings.add('BVH work budget exceeded; some mesh pairs were not resolved.');
     else try{
-     const finding=queryMeshPair(view(a),view(b),set.clearanceMm,budget);
+     const finding=pose.probe(a,b,set.clearanceMm,budget);
      if(!finding.complete)warnings.add('BVH work budget exceeded; some mesh pairs were not resolved.');
      else {
       witness={a,b,lowerBoundMm:finding.overlap?0:finding.distanceMm??Math.max(gap.lowerBoundMm,set.clearanceMm),overlap:finding.overlap,
@@ -170,54 +193,10 @@ export function evaluateCollisionPose(prepared,joints,{budget={remaining:COLLISI
  const status=results.length?results.reduce((value,result)=>worseCollision(value,result.status),'clear'):'unchecked';
  return {status,complete:results.length>0&&results.every(result=>result.complete),sets:results};
 }
-function sampleCount(segment){
- if(segment.motion==='LIN')return Math.max(2,2*(segment.samples.length-1));
- const a=segment.samples[0],b=segment.samples.at(-1);
- return Math.max(2,Math.ceil(Math.max(0,...a.map((v,i)=>Math.abs(v-b[i])))/COLLISION_LIMITS.step));
-}
-function jointsAt(segment,fraction){
- const scaled=fraction*(segment.samples.length-1),i=Math.min(Math.floor(scaled),segment.samples.length-2),t=scaled-i;
- return segment.samples[i].map((q,j)=>q+(segment.samples[i+1][j]-q)*t);
-}
-export function scanCollisionPath(scene,sets,program,{maxSamples=COLLISION_LIMITS.maxSamples,maxPairChecks=COLLISION_LIMITS.maxPairChecks,maxNarrowChecks=COLLISION_LIMITS.maxNarrowChecks}={}){
- const prepared=prepareCollisionScene(scene,sets);
- let samples=0,pairChecks=0;
- const budget={remaining:maxNarrowChecks};
- const rows=[];
- function scan(label,id,count,jointsAtFraction){
-  const aggregate=new Map(prepared.sets.map(({set})=>[set.id,{id:set.id,name:set.name,status:'clear',complete:true,overlapSamples:0,clearanceSamples:0,minClearanceMm:null,minClearanceExact:false,issues:[],witness:null}]));
-  let checked=0;
-  if(!prepared.sets.length)return {label,id,status:'unchecked',complete:false,samples:0,sets:[]};
-  for(let i=0;i<count;i++){
-   if(samples>=maxSamples||pairChecks+prepared.pairCount>maxPairChecks||budget.remaining<=0)break;
-   const fraction=count===1?0:i/(count-1),q=jointsAtFraction(fraction);
-   const result=evaluateCollisionPose(prepared,q,{budget});
-   checked++;samples++;pairChecks+=prepared.pairCount;
-   for(const finding of result.sets){
-    const row=aggregate.get(finding.id);
-    row.status=worseCollision(row.status,finding.status);
-    row.complete&&=finding.complete;
-    row.issues=[...new Set([...row.issues,...finding.issues])];
-    if(finding.overlaps)row.overlapSamples++;
-    if(finding.near)row.clearanceSamples++;
-    if(finding.minClearanceMm!==null){
-     const closer=row.minClearanceMm===null||finding.minClearanceMm<row.minClearanceMm;
-     const same=finding.minClearanceMm===row.minClearanceMm;
-     if(closer){row.minClearanceMm=finding.minClearanceMm;row.minClearanceExact=finding.minClearanceExact;}
-     else if(same)row.minClearanceExact||=finding.minClearanceExact;
-     if(!row.witness||rank[finding.status]>rank[row.witness.status]||rank[finding.status]===rank[row.witness.status]&&(finding.closest?.lowerBoundMm??Infinity)<(row.witness.closest?.lowerBoundMm??Infinity)){
-      row.witness={fraction,joints:q,closest:finding.closest,status:finding.status};
-     }
-    }
-   }
-  }
-  const complete=checked===count&&[...aggregate.values()].every(row=>row.complete);
-  if(checked!==count)for(const row of aggregate.values()){row.complete=false;row.status=worseCollision(row.status,'incomplete');row.issues.push('Sampling or BVH work budget exceeded; the full segment was not checked.');}
-  const results=[...aggregate.values()];
-  for(const row of results)if(!row.complete)row.minClearanceExact=false;
-  return {label,id,status:results.reduce((value,row)=>worseCollision(value,row.status),'clear'),complete,samples:checked,sets:results};
- }
- rows.push(scan('Program start',null,1,()=>program.startJoints));
- for(const segment of program.segments)rows.push(scan(segment.targetId,segment.targetId,sampleCount(segment)+1,f=>jointsAt(segment,f)));
- return {status:rows.reduce((value,row)=>worseCollision(value,row.status),'clear'),complete:rows.every(row=>row.complete),samples,pairChecks,narrowChecks:maxNarrowChecks-budget.remaining,rows};
+// Keep the public worker and callers unchanged; path scans now analyze the
+// complete modeled joint interpolation, not just a fixed list of poses.
+export function scanCollisionPath(scene,sets,program,options={}){
+ return scanContinuousPath(prepareCollisionScene(scene,sets),program,{
+  poseContext:collisionPoseContext,evaluatePose:evaluateCollisionPose,worseCollision,limits:COLLISION_LIMITS
+ },options);
 }

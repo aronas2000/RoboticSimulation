@@ -4,7 +4,7 @@
 const radii=new WeakMap();
 const finite=a=>Array.isArray(a)&&a.every(Number.isFinite);
 export function affineMatrix(m){
- if(!m||m.length!==16||!Array.from(m).every(Number.isFinite)||Math.abs(m[3])>1e-12||Math.abs(m[7])>1e-12||Math.abs(m[11])>1e-12||Math.abs(m[15]-1)>1e-9)throw Error('Non-affine or invalid swept transform.');
+ if(!m||m.length!==16||!Array.from(m).every(Number.isFinite)||m[3]!==0||m[7]!==0||m[11]!==0||Math.abs(m[15]-1)>1e-9)throw Error('Non-affine or invalid swept transform.');
  return Array.from(m,v=>v/m[15]);
 }
 export function transformPoint(p,m){
