@@ -11,6 +11,7 @@ import './placement.css';
 import './docking.css';
 import './sequence.css';
 import './engineering-context.css';
+import './desktop-shell.css';
 import {EngineeringContext,SimulationRouter,sameOwner} from './engineering-context.js';
 import {EngineeringWorkspace} from './engineering-workspace.js';
 import {Matrix4} from 'three';
@@ -1389,7 +1390,7 @@ document.addEventListener('keydown', event => {
     if(placement?.session){event.preventDefault();placement.cancel();return;}
     if(pathPickDraft){event.preventDefault();cancelPathPick();return;}
     if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
-    if($('selection-actions').matches(':popover-open')||$('quick-access-menu').matches(':popover-open'))return;
+    if(document.querySelector(':popover-open'))return;
     if(!editingText){const cancelled=viewport?.cancelPointerGesture?.();if(cancelled)return;if(viewerWorkspace?.mode!=='select'){viewerWorkspace?.setMode('select');return;}clearSelection();}
     return;
   }
@@ -1399,8 +1400,11 @@ document.addEventListener('keydown', event => {
     applyLocationSelection(ids,ids.at(-1),ids[0]);
     renderRows();renderOperations();redrawPath();return;
   }
-  const id=shortcutCommand(event,{workspace,editingText,buttonFocused,locationSelected:selection?.kind==='location',
-    locationContext:selection?.kind==='location'||Boolean(event.target.closest?.('#path-editor,#operations-tree'))});
+  const keyContext={workspace,editingText,buttonFocused,modal:Boolean(document.querySelector('dialog[open],:popover-open')),locationSelected:selection?.kind==='location',
+    locationContext:selection?.kind==='location'||Boolean(event.target.closest?.('#path-editor,#operations-tree'))};
+  if(keyContext.modal)return;
+  const defaultId=shortcutCommand(event,keyContext);
+  const id=commandWorkspace?commandWorkspace.shortcut(event,keyContext,defaultId):defaultId;
   if(!id||!commandRegistry)return;
   // File accelerators retain the application's existing browser override.
   // Other unavailable commands do not swallow normal browser editing.
@@ -3100,6 +3104,8 @@ engineeringWorkspace=new EngineeringWorkspace({context:engineeringContext,router
  revealCurrent:()=>{const owner=engineeringContext.read().currentOperation;if(owner){workspaceLayout.reveal('operations');treeViewers.revealOperation(owner);renderOperations();focusOperation(owner);}},
  revealSelection:()=>{const c=engineeringContext.read();if(c.selection.kind==='locations'){workspaceLayout.reveal('path');pathEditor.revealLocation(c.selection.primaryLocation);}else if(c.selection.objects.length){workspaceLayout.reveal('objects');treeViewers.revealObject(c.selection.objects[0]);renderObjects();}}
 });
+engineeringContext.subscribe(c=>commandWorkspace.setContext(c));
+commandWorkspace.setContext(engineeringContext.read());
 simulationRouter.setRate(1);
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
