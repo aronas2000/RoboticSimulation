@@ -1,6 +1,7 @@
 import { definition } from './models.js';
 import { forward, poseFromMatrix } from './robot.js';
 import { validateProject } from './project.js';
+import { timingParameters } from './timing.js';
 import { locationAssignment, frameDefinition, toolArgument, baseInRobot, tcpInBase, poseObject, DEFAULT_TOOL, ROBOT_BASE } from './frames.js';
 
 const number = value => (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
@@ -33,6 +34,8 @@ export function exportKRL(input, { pathName } = {}) {
   let lastTool=DEFAULT_TOOL,lastBase=ROBOT_BASE;
   project.targets.forEach((target, i) => {
     lines.push(`; ${String(i + 1).padStart(2, '0')} ${comment(target.name)}`);
+    const {accelerationPct,dwellSeconds}=timingParameters(target);
+    if(target.accelerationPct!==undefined)lines.push('; Simulation ramp: '+number(accelerationPct)+'% (not mapped to controller acceleration)');
     const {toolId,baseId}=locationAssignment(target);
     if(toolId!==lastTool){
       const tool=frameDefinition(project,'tool',toolId);
@@ -51,6 +54,7 @@ export function exportKRL(input, { pathName } = {}) {
       const fields = Object.entries(pose).map(([key, value]) => `${key.toUpperCase()} ${number(value)}`).join(', ');
       lines.push(`$VEL.CP = ${(target.speed / 1000).toFixed(4)}`, `LIN {${fields}}`);
     }
+    if(dwellSeconds>0)lines.push('WAIT SEC '+dwellSeconds.toFixed(6).replace(/0+$/,'').replace(/\.$/,'.0'));
     lines.push('');
   });
   lines.push('END', '');

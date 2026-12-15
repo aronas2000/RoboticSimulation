@@ -3,6 +3,7 @@ import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
 import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 import { validatePickReference } from './picking.js';
 import { validateFrameConfig, validateFrameAssignment } from './frames.js';
+import { validateTiming } from './timing.js';
 import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
 
 export const MAX_ROBOT_PATHS = 32;
@@ -47,7 +48,7 @@ function validatePathMotion(input, model, frames) {
     if (!['PTP', 'LIN'].includes(target.motion)) throw new Error('Supported motions are PTP and LIN.');
     const max = target.motion === 'PTP' ? 100 : 2000;
     if (typeof target.speed !== 'number' || !Number.isFinite(target.speed) || target.speed < 1 || target.speed > max) throw new Error(`Invalid speed for ${target.name}.`);
-    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model), ...validateFrameAssignment(target, frames) };
+    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model), ...validateFrameAssignment(target, frames), ...validateTiming(target) };
   });
   return { startJoints: validateJoints(input.startJoints, model), targets };
 }
