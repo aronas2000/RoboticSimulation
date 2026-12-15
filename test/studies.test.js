@@ -14,7 +14,7 @@ import { exportKRL } from '../src/krl.js';
 class D1 {
  constructor(){
   this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');
-  for(const file of ['0000_studies.sql','0001_global_libraries.sql','0002_library_deletion.sql']){
+  for(const file of ['0000_studies.sql','0001_global_libraries.sql','0002_library_deletion.sql','0003_library_collections.sql']){
    this.sqlite.exec(readFileSync(new URL(`../drizzle/${file}`,import.meta.url),'utf8'));
   }
  }
@@ -411,4 +411,37 @@ test('a mesh pick persists in its owning robot frame and Save As remaps the owne
  delete removed.pickReference;
  assert.equal((await request(path, 'PUT', { document: removed, baseRevision: 1 })).status, 200);
  assert.equal((await request(path)).body.document.pickReference, undefined);
+});
+
+test('library collections preserve nested and legacy resource membership across renames',async()=>{
+ const {request,env}=fixture();
+ const endpoint='/library/collections';
+ const {resource:legacy}=(await request('/library','POST',{name:'Legacy weld robot',category:'Welding'})).body;
+ const sql=env.DB.sqlite;
+ sql.prepare("UPDATE library_versions SET definition_json=json_remove(definition_json,'$.collectionId') WHERE resource_id=?").run(legacy.id);
+ sql.prepare('DELETE FROM library_collections WHERE id=?').run('legacy:welding');
+
+ const root=(await request(endpoint,'PATCH',{id:'legacy:welding',name:'Weld Cells'})).body.collection;
+ assert.deepEqual(root,{id:'legacy:welding',name:'Weld Cells',parentId:null});
+ assert.equal((await request(endpoint,'POST',{name:'weld cells'})).status,409);
+ const otherRoot=(await request(endpoint,'POST',{name:'Assembly'})).body.collection;
+ const child=(await request(endpoint,'POST',{name:'Fixtures',parentId:root.id})).body.collection;
+ assert.equal((await request(endpoint,'POST',{name:'Fixtures',parentId:otherRoot.id})).status,201);
+ assert.equal((await request(endpoint,'POST',{name:'Other',parentId:root.id},'owner-b')).status,404);
+ assert.equal((await request(endpoint,'PATCH',{id:child.id,name:'Forbidden'},'owner-b')).status,404);
+ const nested=(await request(endpoint,'POST',{name:'Robots',parentId:child.id})).body.collection;
+ const published=await request('/library','POST',{name:'Fixture robot',collectionId:nested.id});
+ assert.equal(published.status,201);
+ assert.equal((await request('/library','POST',{name:'Forbidden',collectionId:nested.id},'owner-b')).status,404);
+ const renamed=await request(endpoint,'PATCH',{id:child.id,name:'Tooling'});
+ assert.equal(renamed.status,200);
+ assert.equal(renamed.body.collection.id,child.id);
+ const catalog=(await request('/library')).body;
+ assert.ok(catalog.collections.some(row=>row.id===nested.id&&row.parentId===child.id));
+ assert.equal(catalog.resources.find(row=>row.id===published.body.resource.id).collectionId,nested.id);
+ assert.equal(catalog.resources.find(row=>row.id===legacy.id).collectionId,root.id);
+ const pinned=await request('/library/'+legacy.id+'/1');
+ assert.equal(pinned.body.resource.category,'Welding');
+ assert.equal(pinned.body.resource.version,1);
+ assert.equal((await request('/library','GET',undefined,'owner-b')).body.collections.length,2);
 });

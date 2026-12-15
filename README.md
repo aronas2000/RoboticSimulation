@@ -57,6 +57,7 @@ npm run build
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_studies.sql
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_global_libraries.sql
 npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_library_deletion.sql
+npx wrangler d1 execute local-studies --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_library_collections.sql
 npm run dev
 ```
 
