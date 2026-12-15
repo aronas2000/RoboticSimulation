@@ -164,6 +164,24 @@ function libraryDefinition(body,id,version,source,collection){
  };
 }
 
+const referenceMatch = document => `(
+ EXISTS(SELECT 1 FROM json_each(${document},'$.libraryRobots') r WHERE json_extract(r.value,'$.resourceId')=?1)
+ OR EXISTS(SELECT 1 FROM json_each(${document},'$.geometry') g WHERE json_extract(g.value,'$.libraryResource.id')=?1)
+)`;
+
+const referencingStudies = `SELECT s.id,s.name FROM studies s WHERE s.owner_id=?2 AND (
+ ${referenceMatch('s.document_json')}
+ OR EXISTS(SELECT 1 FROM study_drafts d WHERE d.study_id=s.id AND ${referenceMatch('d.document_json')})
+)`;
+
+async function resourceReferences(db,owner,id){
+ const resource=await db.prepare('SELECT id FROM library_resources WHERE owner_id=? AND id=? AND deleted_at IS NULL')
+  .bind(owner,id).first();
+ if(!resource)fail(404,'Library resource not found.');
+ const {results}=await db.prepare(`${referencingStudies} ORDER BY lower(s.name),s.id`).bind(id,owner).all();
+ return results;
+}
+
 async function libraryApi(request,db,owner,path){
  if(path==='/api/library/collections')return collectionApi(request,db,owner);
  if(path==='/api/library'&&request.method==='GET'){
@@ -200,7 +218,7 @@ async function libraryApi(request,db,owner,path){
   ]);
   return json({resource},201);
  }
- const match=path.match(/^\/api\/library\/([^/]+)(?:\/(\d+|versions))?$/);
+ const match=path.match(/^\/api\/library\/([^/]+)(?:\/(\d+|versions|references))?$/);
  if(!match||!isPrivateResourceId(match[1]))fail(404,'Library resource not found.');
  const [,id,action]=match;
  if(request.method==='GET'&&isResourceVersion(Number(action))){
@@ -209,11 +227,19 @@ async function libraryApi(request,db,owner,path){
   if(!row)fail(404,'Library resource version not found.');
   return json({resource:JSON.parse(row.definition_json)});
  }
+ if(action==='references'&&request.method==='GET'){
+  return json({studies:await resourceReferences(db,owner,id)});
+ }
  if(!action&&request.method==='DELETE'){
-  const result=await db.prepare(`UPDATE library_resources SET deleted_at=?
-   WHERE owner_id=? AND id=? AND deleted_at IS NULL`).bind(timestamp(),owner,id).run();
-  if(!result.meta.changes)fail(404,'Library resource not found.');
-  return json({deleted:true});
+  const result=await db.prepare(`UPDATE library_resources SET deleted_at=?3
+   WHERE owner_id=?2 AND id=?1 AND deleted_at IS NULL AND NOT EXISTS (${referencingStudies})`)
+   .bind(id,owner,timestamp()).run();
+  if(result.meta.changes)return json({deleted:true});
+  const studies=await resourceReferences(db,owner,id);
+  const names=studies.map(study=>`“${study.name}”`).join(', ');
+  return json({error:names
+   ? `This resource can’t be deleted because it’s referenced in ${studies.length===1?'Study':'Studies'} ${names}.`
+   : 'Resource usage changed. Check for references and try again.',studies},409);
  }
  const current=await db.prepare(`SELECT v.version,v.definition_json,r.archived
   FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
