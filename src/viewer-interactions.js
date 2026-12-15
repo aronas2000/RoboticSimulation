@@ -44,3 +44,29 @@ export function pointerAction(mode,profile,button,modifiers={},pointerType='mous
  if(pointerType==='touch'||profile==='orbit'&&!modifiers.ctrlKey&&!modifiers.metaKey&&!modifiers.shiftKey)return 'orbit-select';
  return 'box-select';
 }
+
+// A component contains its own entities; unrelated instances never match.
+export function containsTarget(parent,child){
+ if(!parent||!child||parent.kind!==child.kind||parent.id!==child.id)return false;
+ if(parent.kind==='robot')return parent.link==null||parent.link===child.link;
+ if(parent.kind==='asset'){
+  const path=parent.path==='0'?'':parent.path??'',other=child.path==='0'?'':child.path??'';
+  return !path||other===path||other.startsWith(path+'/');
+ }
+ return selectionKey(parent)===selectionKey(child);
+}
+export function displayAllowed(target,blanked=[],isolated=null){
+ return (!isolated||isolated.some(parent=>containsTarget(parent,target)))&&!blanked.some(parent=>containsTarget(parent,target));
+}
+export function displayChanges(blanked,isolated,targets,action,visible=()=>true){
+ let hidden=uniqueSelection(blanked),only=isolated===null?null:uniqueSelection(isolated);
+ if(action==='all')return {blanked:[],isolated:null};
+ if(action==='only')return {blanked:[],isolated:uniqueSelection(targets)};
+ for(const t of uniqueSelection(targets)){
+  const hide=action==='blank'||action==='toggle'&&visible(t);
+  if(hide){hidden=uniqueSelection([...hidden,t]);continue;}
+  hidden=hidden.filter(h=>!containsTarget(h,t)&&!containsTarget(t,h));
+  if(only&&!only.some(parent=>containsTarget(parent,t)))only=uniqueSelection([...only,t]);
+ }
+ return {blanked:hidden,isolated:only};
+}
