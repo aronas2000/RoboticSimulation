@@ -18,7 +18,7 @@ function invariant(layout){
 test('default engineering layout has independent Properties and migrates old sizes and visibility',()=>{
  const l=defaultLayout();invariant(l);assert.deepEqual(l.zones.right.map(g=>g.tabs),[['objects'],['properties']]);
  const old={compact:false,operations:{visible:false,size:240},objects:{visible:true,size:350},path:{visible:true,size:315}};
- const next=normalizeLayout(old);invariant(next);assert.equal(next.compact,false);assert.equal(next.panels.operations.visible,false);assert.equal(next.panels.properties.visible,true);assert.equal(next.panels.sequence.visible,false);assert.deepEqual(next.sizes,{left:240,right:350,bottom:315});
+ const next=normalizeLayout(old);invariant(next);assert.equal(next.compact,false);assert.equal(next.panels.operations.visible,false);assert.equal(next.panels.properties.visible,true);assert.equal(next.panels.sequence.visible,true);assert.deepEqual(next.sizes,{left:240,right:350,bottom:315});
 });
 test('malformed or unknown layouts recover unique panel ownership and valid float geometry',()=>{
  const input={version:2,panels:{objects:{zone:'invalid',mode:'bad',float:{x:Infinity,y:-2,width:99999,height:0}},path:{mode:'floating',float:{x:2}}},zones:{left:[{id:'a',tabs:['operations','operations','bad','objects'],active:'bad'}],right:[{id:'a',tabs:['objects','properties'],active:'missing'},{id:'b',tabs:['properties']}],bottom:[{id:'c',tabs:['path']}]},sizes:{left:-1,right:Infinity,bottom:9999},weights:{right:[NaN,-1]},toolbar:{position:'bad',groups:['display','display','unknown']}};
@@ -30,7 +30,7 @@ test('stacking, splitting and redocking retain each viewer exactly once',()=>{
  const l=defaultLayout(),first=l.zones.left[0].id;
  const a=movePanel(l,'objects',{zone:'left',targetGroup:first,position:'tab'});invariant(a);assert.deepEqual(a.zones.left[0].tabs,['operations','objects']);assert.equal(a.zones.left[0].active,'objects');
  const b=movePanel(a,'properties',{zone:'left',targetGroup:first,position:'before'});invariant(b);assert.deepEqual(b.zones.left.map(g=>g.tabs),[['properties'],['operations','objects']]);
- const c=movePanel(b,'objects',{zone:'bottom',targetGroup:b.zones.bottom[0].id,position:'after'});invariant(c);assert.deepEqual(c.zones.bottom.map(g=>g.tabs),[['path','sequence'],['objects']]);assert.equal(groupFor(c,'operations').group.active,'operations');assert.deepEqual(l,defaultLayout());
+ const c=movePanel(b,'objects',{zone:'bottom',targetGroup:b.zones.bottom[0].id,position:'after'});invariant(c);assert.deepEqual(c.zones.bottom.map(g=>g.tabs),[['path','sequence','collision'],['objects']]);assert.equal(groupFor(c,'operations').group.active,'operations');assert.deepEqual(l,defaultLayout());
 });
 test('own group drop is a no-op; selecting an existing tab activates it',()=>{
  const l=defaultLayout(),g=l.zones.right[0].id;
@@ -88,4 +88,15 @@ test('workspace wiring preserves unique controls, independent Properties and exp
  for(const id of ['operations-viewer','objects-viewer','properties-viewer','path-editor','hide-properties-panel','properties-toggle','workspace-layout-dialog','open-workspace-layouts','show-all-viewers'])assert.equal([...html.matchAll(new RegExp('id="'+id+'"','g'))].length,1,id);
  assert.match(html,/<\/aside><section id="properties-viewer"/);assert.ok((main.match(/workspaceLayout\?\.reveal\('path'\)/g)??[]).length>=5);assert.match(layout,/host\.append\(p\)/);assert.ok(!layout.includes('cloneNode('));
  for(const g of DEFAULT_TOOLBAR_GROUPS)assert.ok(html.includes('data-toolbar-group="'+g+'"'));
+});
+
+test('existing bottom tab groups acquire Collision Viewer and retain saved panel choices',()=>{
+ const layout=defaultLayout();
+ delete layout.panels.collision;
+ layout.zones.bottom[0].tabs.pop();
+ layout.panels.sequence.visible=false;
+ const next=normalizeLayout(layout);
+ assert.deepEqual(next.zones.bottom[0].tabs,['path','sequence','collision']);
+ assert.equal(next.panels.sequence.visible,false);
+ assert.equal(next.panels.collision.visible,true);
 });

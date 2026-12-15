@@ -9,7 +9,7 @@ const PREFS='taelox.path-editor.columns.v1';
 function loadPrefs(){try{return normalizePathColumns(JSON.parse(localStorage.getItem(PREFS)));}catch{return normalizePathColumns();}}
 function savePrefs(prefs){try{localStorage.setItem(PREFS,JSON.stringify(prefs));}catch{}}
 const textValue=(value,id)=>typeof value==='number'?String(Number(value.toFixed(['x','y','z','a','b','c','duration'].includes(id)?3:6))):String(value??'');
-const GRID_COMMANDS=['path-load-operations','path-load-selected','path-unload-others','path-expand-all','path-collapse-all','path-columns','path-copy-cells','path-paste-cells','path-add-by-pick','path-cancel-pick','simulation-selected-range'];
+const GRID_COMMANDS=['path-columns','path-load-operations','path-load-selected','path-unload-others','path-expand-all','path-collapse-all','path-copy-cells','path-paste-cells','path-add-by-pick','path-cancel-pick','simulation-selected-range'];
 export class PathEditorWorkspace{
  constructor(options){
   Object.assign(this,options);
@@ -18,7 +18,7 @@ export class PathEditorWorkspace{
   this.body=$('targets-body');this.table=$('path-grid');this.head=$('path-grid-head');
   for(const id of GRID_COMMANDS){
    const button=document.createElement('button');button.className='path-grid-command';
-   $('professional-path-tools').append(this.registry.register(id,button,{iconOnly:!['path-load-operations','path-add-by-pick','simulation-selected-range'].includes(id)}));
+   $('professional-path-tools').append(this.registry.register(id,button,{iconOnly:id!=='path-columns'}));
   }
   $('path-load-operations').onclick=()=>this.openLoad();
   $('path-load-selected').onclick=()=>this.loadSelected();
@@ -57,11 +57,19 @@ export class PathEditorWorkspace{
    const id=input.dataset.columnVisible;
    this.columnDraft.visible=input.checked?[...new Set([...this.columnDraft.visible,id])]:this.columnDraft.visible.filter(k=>k!==id);
    $('path-column-preset').value='';this.renderColumns();
+   $('path-column-list').querySelector('[data-column-visible="'+id+'"]')?.focus({preventScroll:true});
   };
-  $('path-column-list').onclick=e=>{
+  $('path-column-order').onclick=e=>{
    const button=e.target.closest('[data-column-move]');if(!button)return;
-   const id=button.dataset.columnMove,order=this.columnDraft.order,i=order.indexOf(id),j=i+Number(button.dataset.direction);
-   if(i>=2&&j>=2&&j<order.length){[order[i],order[j]]=[order[j],order[i]];$('path-column-preset').value='';this.renderColumns();}
+   const {order}=this.columnDraft,visible=visibleColumns(this.columnDraft);
+   const row=visible.findIndex(column=>column.id===button.dataset.columnMove);
+   const other=visible[row+Number(button.dataset.direction)];
+   if(row<2||!other||other.locked)return;
+   const i=order.indexOf(visible[row].id),j=order.indexOf(other.id);
+   [order[i],order[j]]=[order[j],order[i]];
+   $('path-column-preset').value='';this.renderColumns();
+   const controls=[...$('path-column-order').querySelectorAll('button')].filter(control=>control.dataset.columnMove===button.dataset.columnMove);
+   (controls.find(control=>control.dataset.direction===button.dataset.direction&&!control.disabled)??controls.find(control=>!control.disabled))?.focus({preventScroll:true});
   };
   $('path-column-reset').onclick=()=>{this.columnDraft=normalizePathColumns();$('path-column-preset').value='Programming';this.renderColumns();};
   $('path-column-cancel').onclick=()=>$('path-columns-dialog').close();
@@ -103,9 +111,13 @@ export class PathEditorWorkspace{
  openColumns(){this.columnDraft=structuredClone(this.prefs);$('path-column-preset').value='';this.renderColumns();$('path-columns-dialog').showModal();}
  renderColumns(){
   const draft=this.columnDraft;
-  $('path-column-list').innerHTML=draft.order.map((id,i)=>{
-   const def=COLUMN_BY_ID.get(id);
-   return '<div class="path-column-row"><label><input type="checkbox" data-column-visible="'+id+'" '+(draft.visible.includes(id)?'checked ':'')+(def.locked?'disabled':'')+'>'+esc(def.label)+(def.locked?' (fixed)':'')+'</label><span><button type="button" data-column-move="'+id+'" data-direction="-1" '+(i<=2?'disabled':'')+' aria-label="Move '+esc(def.label)+' left">↑</button><button type="button" data-column-move="'+id+'" data-direction="1" '+(i<2||i===draft.order.length-1?'disabled':'')+' aria-label="Move '+esc(def.label)+' right">↓</button></span></div>';
+  $('path-column-list').innerHTML=[...COLUMN_BY_ID.values()].map(def=>
+   '<label class="path-column-row"><span>'+esc(def.label)+'</span><input type="checkbox" aria-label="Show '+esc(def.label)+'" data-column-visible="'+def.id+'" '+(draft.visible.includes(def.id)?'checked ':'')+(def.locked?'disabled':'')+'></label>'
+  ).join('');
+  const columns=visibleColumns(draft);
+  $('path-column-order').innerHTML=columns.map((def,i)=>{
+   const move=(direction,label,disabled)=>'<button type="button" data-column-move="'+def.id+'" data-direction="'+direction+'" '+(disabled?'disabled ':'')+'aria-label="'+esc(label)+'" title="'+esc(label)+'">'+(direction<0?'↑':'↓')+'</button>';
+   return '<div class="path-column-row"><span>'+esc(def.label)+'</span>'+(def.locked?'<small>Fixed</small>':'<span>'+move(-1,'Move '+def.label+' earlier',i<=2)+move(1,'Move '+def.label+' later',i===columns.length-1)+'</span>')+'</div>';
   }).join('');
  }
  renderHeader(){

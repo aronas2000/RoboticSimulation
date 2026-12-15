@@ -6,7 +6,7 @@ const read=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return 
 const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const inside=(r,x,y)=>r.width>0&&r.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
-const IDS={operations:'operations-viewer',objects:'objects-viewer',properties:'properties-viewer',path:'path-editor',sequence:'sequence-editor'};
+const IDS={operations:'operations-viewer',objects:'objects-viewer',properties:'properties-viewer',path:'path-editor',sequence:'sequence-editor',collision:'collision-panel'};
 const ZONE={left:'Left',right:'Right',bottom:'Bottom'};
 const TOOL={navigation:'Navigation commands',display:'Display commands',view:'View direction',pick:'Pick level and intent',selection:'Selection commands',filters:'Selection filters'};
 export function trackDrag(handle,begin,move,finish=()=>{}){
@@ -228,7 +228,8 @@ export class WorkspaceLayout{
   for(const [id,p] of this.panels){p.hidden=true;p.removeAttribute('role');p.removeAttribute('aria-labelledby');this.parking.append(p);this.menu(id);}
   this.groups.clear();this.floats.clear();this.floatLayer.replaceChildren();
   $('workspace').classList.toggle('compact-ribbon',this.layout.compact);
-  const compact=$('compact-ribbon-toggle');compact.setAttribute('aria-pressed',String(this.layout.compact));compact.querySelector('span').textContent=this.layout.compact?'Expand ribbon':'Compact ribbon';
+  const compact=$('compact-ribbon-toggle');compact.setAttribute('aria-pressed',String(this.layout.compact));const ribbonLabel=this.layout.compact?'Expand Ribbon':'Simplify Ribbon';
+  compact.querySelector('span').textContent=ribbonLabel;compact.title=ribbonLabel;compact.setAttribute('aria-label',ribbonLabel);
   for(const z of DOCK_ZONES){
    const host=this.zones[z],rail=this.rails[z];host.replaceChildren();rail.replaceChildren();
    const groups=this.focused?[]:visibleGroups(this.layout,z);

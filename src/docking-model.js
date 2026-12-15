@@ -4,7 +4,8 @@ export const DOCK_PANELS=Object.freeze({
  objects:{title:'Object Viewer',zone:'right',size:300,width:380,height:500},
  properties:{title:'Properties',zone:'right',size:300,width:370,height:460},
  path:{title:'Path Editor',zone:'bottom',size:260,width:760,height:400},
- sequence:{title:'Sequence Editor',zone:'bottom',size:300,width:1000,height:460,visible:false},
+ sequence:{title:'Sequence Editor',zone:'bottom',size:300,width:1000,height:460,visible:true},
+ collision:{title:'Collision Viewer',zone:'bottom',size:260,width:850,height:400},
 });
 export const PANEL_IDS=Object.freeze(Object.keys(DOCK_PANELS));
 export const DOCK_ZONES=Object.freeze(['left','right','bottom']);
@@ -22,7 +23,7 @@ function panelDefaults(id){
 }
 export function defaultLayout(){
  return {version:2,compact:true,panels:Object.fromEntries(PANEL_IDS.map(id=>[id,panelDefaults(id)])),
-  zones:{left:[{id:'operations',tabs:['operations'],active:'operations'}],right:[{id:'objects',tabs:['objects'],active:'objects'},{id:'properties',tabs:['properties'],active:'properties'}],bottom:[{id:'path',tabs:['path','sequence'],active:'path'}]},
+  zones:{left:[{id:'operations',tabs:['operations'],active:'operations'}],right:[{id:'objects',tabs:['objects'],active:'objects'},{id:'properties',tabs:['properties'],active:'properties'}],bottom:[{id:'path',tabs:['path','sequence','collision'],active:'path'}]},
   sizes:{left:220,right:300,bottom:260},weights:{left:[1],right:[.62,.38],bottom:[1]},toolbar:normalizeToolbar()};
 }
 export function normalizeLayout(input){
@@ -56,7 +57,7 @@ export function normalizeLayout(input){
   for(const id of PANEL_IDS){
    const p=out.panels[id];
    if(p.zone===zone&&p.mode==='docked'&&!seen.has(id)){
-    if(id==='sequence'&&zone==='bottom'&&(legacy||!input.panels?.sequence)){
+    if((id==='sequence'||id==='collision')&&zone==='bottom'&&(legacy||!input.panels?.[id])){
      const pathGroup=groups.find(g=>g.tabs.includes('path'));if(pathGroup){pathGroup.tabs.push(id);seen.add(id);continue;}
     }
     let key=id;while(groupIds.has(key))key+='-x';groups.push({id:key,tabs:[id],active:id});groupIds.add(key);seen.add(id);}

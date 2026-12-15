@@ -182,7 +182,7 @@ export class SequenceWorkspace{
   const host=$('sequence-gantt'),plan=this.plan;
   host.replaceChildren();if(!plan){host.append(el('p','sequence-placeholder',this.error?'Resolve schedule issues and build again.':'Build the schedule to see the multi-robot timeline.'));return;}
   const laneIds=[...new Set(this.sequence.steps.map(s=>s.robotId))],laneNames=new Map(robots.map(r=>[r.id,r.name]));
-  const width=Math.max(650,Math.round(850*this.zoom)),left=145,right=15,rowH=38,top=30,height=top+laneIds.length*rowH+22,span=Math.max(1e-9,plan.duration),plot=width-left-right;
+  const width=Math.max(650,Math.round(850*this.zoom)),left=145,right=15,rowH=30,top=23,height=top+laneIds.length*rowH+22,span=Math.max(1e-9,plan.duration),plot=width-left-right;
   const chart=svg('svg',{width,height,viewBox:'0 0 '+width+' '+height,role:'img','aria-label':'Coordinated sequence timeline with robot lanes and operation dependencies'});
   const x=t=>left+Math.max(0,Math.min(span,t))/span*plot;
   const y=id=>top+laneIds.indexOf(id)*rowH;
@@ -193,11 +193,11 @@ export class SequenceWorkspace{
   }
   laneIds.forEach((id,i)=>{
    const yy=y(id),bg=svg('rect',{x:0,y:yy,width,height:rowH,class:i%2?'sequence-lane odd':'sequence-lane'});chart.prepend(bg);
-   const label=svg('text',{x:8,y:yy+22,class:'sequence-lane-name'});label.textContent=(id===null?'Cell':laneNames.get(id)??'Robot').slice(0,20);chart.append(label);
+   const label=svg('text',{x:8,y:yy+14,class:'sequence-lane-name'});label.textContent=(id===null?'Cell':laneNames.get(id)??'Robot').slice(0,20);chart.append(label);
   });
   for(const e of plan.entries){
-   const yy=y(e.robotId),a=x(e.start),b=x(e.end);coords.set(e.id,{a,b,y:yy+18});
-   if(e.blocked>0||e.delay>0)chart.append(svg('rect',{x:x(e.laneReady),y:yy+23,width:Math.max(0,a-x(e.laneReady)),height:5,class:'sequence-wait-span'}));
+   const yy=y(e.robotId),a=x(e.start),b=x(e.end);coords.set(e.id,{a,b,y:yy+14});
+   if(e.blocked>0||e.delay>0)chart.append(svg('rect',{x:x(e.laneReady),y:yy+19,width:Math.max(0,a-x(e.laneReady)),height:5,class:'sequence-wait-span'}));
   }
   for(const edge of plan.edges.filter(e=>e.types.includes('explicit')||e.types.includes('signal'))){
    const a=coords.get(edge.from),b=coords.get(edge.to);if(!a||!b)continue;
@@ -208,7 +208,7 @@ export class SequenceWorkspace{
    const title=svg('title',{});title.textContent=e.name+' · '+labels[e.kind]+' · '+fmt(e.start)+'–'+fmt(e.end)+' s';g.append(title);
    if(e.duration===0)g.append(svg('path',{d:'M'+p.a+' '+(p.y-8)+' l8 8 -8 8 -8 -8 Z',fill:e.kind==='signal'?'#f4c35d':'#bfa4ff'}));
    else{
-    const w=Math.max(2,p.b-p.a);g.append(svg('rect',{x:p.a,y:p.y-10,width:w,height:20,rx:3,fill:e.kind==='wait'?'#788797':color}));
+    const w=Math.max(2,p.b-p.a);g.append(svg('rect',{x:p.a,y:p.y-8,width:w,height:16,rx:3,fill:e.kind==='wait'?'#788797':color}));
     if(w>42){const text=svg('text',{x:p.a+5,y:p.y+4,class:'sequence-bar-label'});text.textContent=e.name.slice(0,Math.max(1,Math.floor((w-9)/6)));g.append(text);}
    }
    g.addEventListener('click',()=>this.select(e.id));g.addEventListener('dblclick',()=>{this.select(e.id);this.playing=false;this.seek(e.start);});g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.select(e.id);}});chart.append(g);
@@ -228,7 +228,9 @@ export class SequenceWorkspace{
   $('sequence-compile').disabled=busy||!this.sequence.steps.length;
   $('sequence-play').disabled=$('sequence-prev').disabled=$('sequence-next').disabled=$('sequence-timeline').disabled=$('sequence-jump-button').disabled=!ready;
   $('sequence-stop').disabled=!this.previewing;
-  const playLabel=this.playing?'Pause':'Play';if($('sequence-play').textContent!==playLabel)$('sequence-play').textContent=playLabel;
+  const playLabel=this.playing?'Pause':'Play',play=$('sequence-play');
+  play.title=playLabel;play.setAttribute('aria-label',playLabel);
+  play.querySelector('use').setAttribute('href',this.playing?'#i-pause':'#i-play');
   $('sequence-timeline').max=this.plan?.duration||1;$('sequence-jump-time').max=this.plan?.duration||0;
   $('sequence-duration').textContent=this.plan?'Cycle '+fmt(this.plan.duration)+' s':'Unscheduled';
   this.registry?.refresh();this.onTransport?.();
