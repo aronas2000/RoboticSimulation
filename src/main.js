@@ -12,6 +12,7 @@ import { createBlankStudy, createRobotPath, MAX_ROBOT_PATHS, MAX_ROBOT_TARGETS, 
 import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './library.js';
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
+import { verificationFingerprint } from './path-verification.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
@@ -34,7 +35,8 @@ let activePath = emptyPath;
 const robotId = robot => robot === project ? project.mechanismId : robot.id;
 const studyRobots = () => [...(project.mechanismId ? [project] : []), ...project.libraryRobots];
 const resourceFor = instance => studies.store.resolveResource(instance.resourceId, instance.resourceVersion);
-const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion, resourceFor(motion));
+const modelFor = robot => robot === project ? definition(project) : libraryRobotModel(robot, resourceFor(robot));
+const activeModel = () => modelFor(motion);
 function motionProject() {
   // Export needs the actual robot-root transform to express WORLD bases in robot coordinates.
   const robot = activeModel();
@@ -67,6 +69,8 @@ let playbackFrameTarget = null;
 let viewport;
 let toastTimer;
 let viewportAttempted=false;
+const verificationCache=new Map();
+let verificationJob=null,verificationFailure=null;
 
 function toast(message, error = false) {
   $('toast').textContent = message;
@@ -166,7 +170,9 @@ function stop() {
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner(), motion);
+  const result=activeVerification();
+  const states=result&&$('verification-colors').checked?new Map(result.locations.map(row=>[row.id,row.status])):null;
+  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner(), motion,states);
 }
 
 function selectedTarget() { return activePath.targets.find(target => target.id === selectedId); }
@@ -178,6 +184,137 @@ function isCurrentLocation(owner) {
 }
 
 function chosenLocations() { return selectedLocations(activePath.targets, selectedIds); }
+
+const verificationLabels={pass:'Pass',warning:'Warning',error:'Error',incomplete:'Incomplete'};
+const verificationSymbols={pass:'✓',warning:'!',error:'×',incomplete:'?'};
+function verificationKey(robot=motion,path=activePath){
+  return path?.id&&robotId(robot)?JSON.stringify([robotId(robot),path.id]):null;
+}
+function verificationInput(robot=motion,path=activePath){
+  const model=modelFor(robot);
+  return {model:model.id,robot:model,toolLength:robot.toolLength,frames:robot.frames,startJoints:path.startJoints,targets:path.targets};
+}
+function verificationContext(){
+  const key=verificationKey();
+  if(!key)return null;
+  const input=verificationInput();
+  return {key,input,fingerprint:verificationFingerprint(input)};
+}
+function verifiedPath(robot=motion,path=activePath){
+  const key=verificationKey(robot,path),entry=key&&verificationCache.get(key);
+  if(!entry)return null;
+  return entry.fingerprint===verificationFingerprint(verificationInput(robot,path))?entry.result:null;
+}
+function activeVerification(){return verifiedPath();}
+function verificationBlocksExport(){
+  const result=activeVerification();
+  return result?.status==='error'||result?.status==='incomplete';
+}
+function verificationBadge(state,compact=false){
+  const label=verificationLabels[state]??'Not verified';
+  const symbol=verificationSymbols[state]??'—';
+  return '<span class="verification-tag" data-state="'+(verificationLabels[state]?state:'unchecked')+'" title="'+label+'" aria-label="'+label+'">'+symbol+(compact?'':' '+label)+'</span>';
+}
+function issueMarkup(issues){
+  if(!issues.length)return '<span class="verification-ok">No sampled issues.</span>';
+  return '<ul class="verification-issues">'+issues.map(item=>'<li data-state="'+escape(item.severity)+'">'+
+    '<strong>'+escape(verificationLabels[item.severity]??item.severity)+'</strong> '+escape(item.message)+
+    (item.fraction!==undefined?' <small>('+Math.round(item.fraction*100)+'% of inbound move)</small>':'')+'</li>').join('')+'</ul>';
+}
+function cancelVerification(){
+  const job=verificationJob;verificationJob=null;
+  job?.worker?.terminate();
+}
+function checkVerificationContext(){
+  if(!verificationJob&&!verificationFailure)return;
+  const context=verificationContext();
+  if(verificationJob&&(verificationJob.key!==context?.key||verificationJob.fingerprint!==context?.fingerprint))cancelVerification();
+  if(verificationFailure&&(verificationFailure.key!==context?.key||verificationFailure.fingerprint!==context?.fingerprint))verificationFailure=null;
+}
+function renderVerificationPanel(){
+  const key=verificationKey(),result=activeVerification(),busy=Boolean(verificationJob);
+  const stale=key&&verificationCache.has(key)&&!result;
+  const label=key?robotName()+' · '+activePath.name:'Select a robot and path';
+  $('verification-owner').textContent=label;
+  $('verification-status').textContent=busy?'Verification running…':result?'Verification: '+verificationLabels[result.status]:stale?'Verification: stale':key?'Verification: not run':'Verification: —';
+  $('verification-status').dataset.state=result?.status??'unchecked';
+  $('verification-summary').textContent=busy?'Checking taught poses and inbound segments…':verificationFailure?verificationFailure.message:
+    !key?'Activate a robot-owned path first.':!activePath.targets.length?'Teach at least one location to verify the path.':
+    stale?'Path inputs changed. Run verification again.':!result?'Run verification to check this path.':[
+      result.counts.pass+' passed',result.counts.warning+' warnings',result.counts.error+' errors',result.counts.incomplete+' incomplete',
+      result.analysisSamples.toLocaleString()+' segment samples'
+    ].join(' · ');
+  $('verification-summary').dataset.state=verificationFailure?'error':result?.status??'unchecked';
+  $('verification-results').hidden=busy||!result;
+  $('verification-filter').disabled=busy||!result;
+  $('clear-verification').disabled=!busy&&!key||(!busy&&!verificationCache.has(key)&&!verificationFailure);
+  if(busy||!result){$('verification-start').replaceChildren();$('verification-rows').replaceChildren();return;}
+  $('verification-start').innerHTML='<strong>Program start</strong> '+verificationBadge(result.start.status)+' '+issueMarkup(result.start.issues);
+  $('verification-coverage').textContent=result.verifiedSegments+' connected segments sampled without errors · '+result.independentSegments+' independently sampled after earlier failures · '+result.totalSegments+' total';
+  renderVerificationRows(result);
+}
+function renderVerificationRows(result=activeVerification()){
+  if(!result)return;
+  const filter=$('verification-filter').value;
+  const rows=result.locations.filter(row=>filter==='all'||(filter==='issues'?row.status!=='pass':row.status===filter));
+  $('verification-rows').innerHTML=rows.map(row=>'<tr data-verification-row="'+escape(row.id)+'">'+
+    '<td><button type="button" class="verification-locate" data-verify-location="'+escape(row.id)+'" title="Select location in the Path Editor and Graphic Viewer">'+escape(row.name)+'</button><small>'+escape(row.motion)+'</small></td>'+
+    '<td>'+verificationBadge(row.status)+'</td>'+
+    '<td><small>Taught pose: '+(row.locationReachable?'valid':'invalid')+' · Inbound motion: '+(row.segmentChecked?'sampled':'not fully checked')+'</small>'+issueMarkup(row.issues)+'</td></tr>').join('')||
+    '<tr><td colspan="3" class="empty-hint">No locations match this filter.</td></tr>';
+}
+function refreshVerificationUI(){
+  renderKrlPreview();
+  renderRows();renderOperations();redrawPath();renderVerificationPanel();
+}
+function showVerification(){
+  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  switchTab(['targets-tab','code-tab','verification-tab'],['targets-panel','code-panel','verification-panel'],2);
+  renderVerificationPanel();
+}
+function runVerification(){
+  const context=verificationContext();
+  if(!context||!context.input.targets.length||verificationJob)return;
+  stop();verificationFailure=null;verificationCache.delete(context.key);
+  showVerification();
+  const job={key:context.key,fingerprint:context.fingerprint,worker:null};
+  verificationJob=job;
+  const complete=(result,error)=>{
+    if(verificationJob!==job)return;
+    cancelVerification();
+    const current=verificationContext();
+    if(current?.key!==job.key||current.fingerprint!==job.fingerprint){refreshVerificationUI();return;}
+    if(error)verificationFailure={key:job.key,fingerprint:job.fingerprint,message:'Verification failed: '+error};
+    else{
+      if(verificationCache.size>=64)verificationCache.delete(verificationCache.keys().next().value);
+      verificationCache.set(job.key,{fingerprint:job.fingerprint,result});
+    }
+    refreshVerificationUI();
+  };
+  try{
+    job.worker=new Worker(new URL('./verification-worker.js',import.meta.url),{type:'module'});
+    job.worker.onmessage=event=>complete(event.data.result,event.data.error);
+    job.worker.onerror=event=>{event.preventDefault();complete(null,event.message||'Verification worker unavailable.');};
+    job.worker.onmessageerror=()=>complete(null,'Could not read verification result.');
+    job.worker.postMessage(context.input);
+    refreshVerificationUI();
+  }catch(error){complete(null,error.message);}
+}
+function clearVerification(){
+  cancelVerification();verificationFailure=null;
+  const key=verificationKey();if(key)verificationCache.delete(key);
+  refreshVerificationUI();
+}
+$('verify-path').onclick=$('run-verification').onclick=runVerification;
+$('verification-tab').onclick=showVerification;
+$('clear-verification').onclick=clearVerification;
+$('verification-filter').onchange=()=>renderVerificationRows();
+$('verification-colors').onchange=redrawPath;
+$('verification-rows').onclick=event=>{
+  const id=event.target.closest('[data-verify-location]')?.dataset.verifyLocation;
+  if(id&&activeVerification())selectTarget(id,true);
+};
+
 
 function renderLocationProperties() {
   const targets = selection?.kind === 'location' ? chosenLocations() : [];
@@ -197,6 +334,9 @@ function renderLocationProperties() {
     $('batch-'+kind).replaceChildren(new Option('Leave unchanged',''),...frameOptions(motion,kind).map(frame=>new Option(frame.name,frame.id)));
     $('batch-'+kind).value='';
   }
+  const result=activeVerification();
+  const rows=result?targets.map(target=>result.locations.find(row=>row.id===target.id)).filter(Boolean):[];
+  $('location-verification').textContent=!rows.length?'Not verified':rows.length===1?verificationLabels[rows[0].status]+(rows[0].issues.length?' · '+rows[0].issues[0].message:''):rows.map(row=>verificationLabels[row.status]).filter((value,index,array)=>array.indexOf(value)===index).join(' / ');
   $('batch-motion').value = '';
   $('batch-speed').value = '';
 }
@@ -272,6 +412,8 @@ function renderRows() {
   $('path-select').value = activePath.id ?? '';
   $('path-select').disabled = !activePath.id;
   $('empty-targets').hidden = activePath.targets.length !== 0;
+  const result=activeVerification();
+  const statuses=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = targetPose(target);
     const names=frameNames(locationAssignment(target));
@@ -282,6 +424,7 @@ function renderRows() {
       <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
       <td class="target-frame" title="${escape(names.tool)}">${escape(names.tool)}</td><td class="target-frame" title="${escape(names.base)}">${escape(names.base)}</td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
+      <td class="target-verification">${verificationBadge(statuses.get(target.id))}</td>
       <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
   renderLocationProperties();
@@ -290,6 +433,7 @@ function renderRows() {
 
 function compile() {
   stop();
+  checkVerificationContext();
   elapsed = 0;
   activeTarget = null;
   try {
@@ -305,17 +449,24 @@ function compile() {
     program = null;
     traces = [];
     programError = error.message;
-    $('program-status').textContent = 'LIN path unresolved · Edit target or use PTP';
+    $('program-status').textContent = 'Motion compilation incomplete · See Path Verification';
     $('program-status').classList.add('error');
     toast(programError, true);
   }
-  exportError='';
-  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(), { pathName: activePath.name }).source;}
-  catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
+  renderKrlPreview();
   renderTransport();
   renderRows();
   renderOperations();
   redrawPath();
+  renderVerificationPanel();
+}
+
+function renderKrlPreview(){
+  exportError='';
+  try{
+    $('krl-preview').textContent=programError?'Export blocked: '+programError:
+      verificationBlocksExport()?'Export blocked: Path Verification contains errors or incomplete checks.':exportKRL(motionProject(),{pathName:activePath.name}).source;
+  }catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
 }
 
 function changed() {
@@ -385,7 +536,9 @@ function updateSelectionCommands() {
   $('reset-playback').disabled = !activePath.id;
   $('set-start').disabled = robotCommandUnavailable;
   $('update-target').disabled = robotCommandUnavailable || selectedIds.size !== 1;
-  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !activePath.targets.length;
+  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || verificationBlocksExport() || Boolean(verificationJob) || !activePath.targets.length;
+  $('export-krl').title=verificationBlocksExport()?'Resolve verification errors and incomplete checks before exporting.':'Export draft KRL (controller verification required)';
+  $('verify-path').disabled=$('run-verification').disabled=!activePath.id||!activePath.targets.length||Boolean(verificationJob);
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
 }
@@ -421,8 +574,8 @@ $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEven
 
 $('joints-tab').addEventListener('click', () => switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 0));
 $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
-$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0));
-$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 1));
+$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 0));
+$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
@@ -709,7 +862,7 @@ $('project-name').addEventListener('change', event => {
   changed();
 });
 $('export-krl').addEventListener('click', () => {
-  if (programError || !activePath.targets.length) return;
+  if (programError || !activePath.targets.length || verificationBlocksExport() || verificationJob) return;
   if (exportError) return;
   const file = exportKRL(motionProject(), { pathName: activePath.name });
   download(file.filename, file.source, 'text/plain');
@@ -834,10 +987,13 @@ function renderOperations() {
       const current = robot === motion && path === activePath;
       const browsing = robot === browsingRobot && path === browsingPath;
       const currentBadge = current ? '<span class="op-current-badge" aria-hidden="true">Current</span>' : '';
-      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}<small>${path.targets.length}</small></button>`;
+      const result=verifiedPath(robot,path);
+      const pathBadge=result?verificationBadge(result.status,true):'';
+      const locationStates=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
+      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}${pathBadge}<small>${path.targets.length}</small></button>`;
       const locations = current || browsing ? path.targets.map(target => {
         const selected = current ? selectedIds.has(target.id) : target === browsingLocation;
-        return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`;
+        return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span>${result?verificationBadge(locationStates.get(target.id),true):''}</button></li>`;
       }).join('') : '';
       return `<li data-op-path-id="${escape(path.id)}">${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
     }).join('');
@@ -1068,6 +1224,7 @@ async function replaceStudy(candidate) {
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
+ cancelVerification();verificationCache.clear();verificationFailure=null;
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;
  activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
@@ -1244,7 +1401,7 @@ $('operations-tree').oncontextmenu = event => {
 };
 
 function showPaths() {
-  switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
+  switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 0);
 }
 
 $('path-select').onchange = event => {
@@ -1333,7 +1490,7 @@ function showLocationActions(id, event, anchor) {
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
-    ['Offset selected locations', 'location-offset'],
+    ['Offset selected locations', 'location-offset'], ['Verify current path', 'verify-path'],
   ].filter(([, command]) => !$(command).disabled).map(([label, command]) => [label, () => $(command).click()]);
   if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
 }
@@ -1590,7 +1747,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();}
+ if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});

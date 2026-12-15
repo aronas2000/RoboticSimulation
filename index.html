@@ -71,7 +71,7 @@
  <div class="ribbon-group" data-tabs="home modeling"><div class="ribbon-buttons"><button id="import-geometry" class="command"><svg><use href="#i-open"/></svg><span>Import JT / geometry</span></button><button id="open-global-libraries" class="command"><svg><use href="#i-robot"/></svg><span>Global Libraries</span></button></div><small>Study &amp; resources</small></div>
  <div class="ribbon-group" data-tabs="home view"><div class="ribbon-buttons"><label class="command toggle"><input id="objects-toggle" type="checkbox" aria-controls="objects-viewer" checked><svg><use href="#i-cube"/></svg><span>Objects viewer</span></label><label class="command toggle"><input id="operations-toggle" type="checkbox" aria-controls="operations-viewer" checked><svg><use href="#i-open"/></svg><span>Operations viewer</span></label><label class="command toggle"><input id="path-toggle" type="checkbox" aria-controls="path-editor" checked><svg><use href="#i-target"/></svg><span>Path editor</span></label></div><small>Viewers</small></div>
  <div class="ribbon-group" data-tabs="home robot modeling"><div class="ribbon-buttons"><button id="open-robot-center" class="command" aria-keyshortcuts="R" title="Robot Center (R)"><svg><use href="#i-robot"/></svg><span>Robot center</span></button><button id="open-kinematics" class="command"><svg><use href="#i-target"/></svg><span>Kinematics editor</span></button><button id="teach-target" class="command" aria-keyshortcuts="T" title="Teach location (T)"><svg><use href="#i-plus"/></svg><span>Teach location</span></button></div><small>Robot &amp; device</small></div>
- <div class="ribbon-group" data-tabs="robot operation"><div class="ribbon-buttons"><button id="open-frame-manager" class="command"><svg><use href="#i-target"/></svg><span>TCP &amp; Base Frames</span></button><button id="set-start" class="command"><svg><use href="#i-home"/></svg><span>Set program start pose</span></button><button id="update-target" class="command"><svg><use href="#i-save"/></svg><span>Update location</span></button><button id="export-krl" class="command"><svg><use href="#i-code"/></svg><span>Export draft KRL</span></button></div><small>Motion programming</small></div>
+ <div class="ribbon-group" data-tabs="robot operation"><div class="ribbon-buttons"><button id="open-frame-manager" class="command"><svg><use href="#i-target"/></svg><span>TCP &amp; Base Frames</span></button><button id="set-start" class="command"><svg><use href="#i-home"/></svg><span>Set program start pose</span></button><button id="update-target" class="command"><svg><use href="#i-save"/></svg><span>Update location</span></button><button id="verify-path" class="command" title="Verify the current robot path"><svg><use href="#i-target"/></svg><span>Verify Path</span></button><button id="export-krl" class="command"><svg><use href="#i-code"/></svg><span>Export draft KRL</span></button></div><small>Motion programming</small></div>
  <div class="ribbon-group" data-tabs="view"><div class="ribbon-buttons compact-options"><label><input id="show-robot" type="checkbox" checked> Robot graphics</label><label><input id="show-table" type="checkbox"> Demo table</label><label><input id="show-path" type="checkbox" checked> Paths &amp; targets</label><label><input id="show-grid" type="checkbox"> Grid</label></div><small>Display</small></div>
  <div class="ribbon-group" data-tabs="home view"><div class="ribbon-buttons"><button id="fit-all" class="command"><svg><use href="#i-target"/></svg><span>Fit all</span></button><button id="view-iso" class="command"><svg><use href="#i-cube"/></svg><span>Isometric</span></button><button id="view-top" class="command"><svg><use href="#i-cube"/></svg><span>Top</span></button><button id="view-front" class="command"><svg><use href="#i-cube"/></svg><span>Front</span></button></div><small>Graphic viewer</small></div>
  <div class="ribbon-group" data-tabs="view"><div class="ribbon-buttons">
@@ -98,7 +98,7 @@
  <div><dt>Operation</dt><dd id="location-operation"></dd></div>
  <div><dt>Motion</dt><dd id="location-motion"></dd></div>
  <div><dt>Speed</dt><dd id="location-speed"></dd></div>
- <div><dt>Tool</dt><dd id="location-tool"></dd></div><div><dt>Base</dt><dd id="location-base"></dd></div>
+ <div><dt>Tool</dt><dd id="location-tool"></dd></div><div><dt>Base</dt><dd id="location-base"></dd></div><div><dt>Verification</dt><dd id="location-verification"></dd></div>
 </dl>
 <form id="location-batch-form" hidden>
  <label>Motion <select id="batch-motion"><option value="">Leave unchanged</option><option>PTP</option><option>LIN</option></select></label>
@@ -140,7 +140,7 @@
  <button type="button" class="button" id="rename-path">Rename</button>
  <button type="button" class="button" id="delete-path">Delete Path</button>
  <button type="button" class="button" id="editor-teach-location">Teach</button>
-</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="go-to-location" type="button" disabled>Go to Location</button><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button></div><div class="path-toolbar location-edit-toolbar" role="group" aria-label="Location editing commands">
+</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="go-to-location" type="button" disabled>Go to Location</button><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button><button id="verification-tab" type="button">Verification results</button></div><div class="path-toolbar location-edit-toolbar" role="group" aria-label="Location editing commands">
  <button id="path-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">↶ Undo</button>
  <button id="path-redo" type="button" aria-keyshortcuts="Control+Y Meta+Shift+Z">↷ Redo</button>
  <span class="toolbar-divider"></span>
@@ -148,7 +148,22 @@
  <button id="location-duplicate" type="button">Duplicate</button><button id="location-reverse" type="button" title="Reverse the selected locations in their existing slots">Reverse</button>
  <button id="location-insert-before" type="button" title="Teach current pose before the first selected location">Insert before</button><button id="location-insert-after" type="button" title="Teach current pose after the last selected location">Insert after</button>
  <button id="location-offset" type="button">Offset…</button><small>Ctrl/⌘+click · Shift+click</small>
-</div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>Tool</th><th>Base</th><th>TCP X / Y / Z · mm (in base)</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div></section>
+</div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>Tool</th><th>Base</th><th>TCP X / Y / Z · mm (in base)</th><th>Verification</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div>
+ <section id="verification-panel" class="verification-panel" aria-label="Path Verification Results" hidden>
+  <div class="verification-toolbar">
+   <strong id="verification-owner"></strong>
+   <button type="button" id="run-verification" class="button">Verify current path</button>
+   <button type="button" id="clear-verification" class="button">Clear / cancel</button>
+   <label>Show <select id="verification-filter"><option value="issues">Issues</option><option value="all">All locations</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="incomplete">Incomplete</option></select></label>
+   <label><input type="checkbox" id="verification-colors" checked> Viewer colors</label>
+  </div>
+  <div id="verification-summary" role="status" aria-live="polite"></div>
+  <div id="verification-results" hidden>
+   <div id="verification-start"></div><p id="verification-coverage"></p>
+   <table class="verification-table"><thead><tr><th>Location</th><th>Status</th><th>Findings</th></tr></thead><tbody id="verification-rows"></tbody></table>
+  </div>
+  <p class="verification-note">Sampled kinematic checks only. Pass does not certify collision clearance, controller behavior or safety. Click a location to select it without moving the robot.</p>
+ </section></section>
 <dialog id="location-offset-dialog">
  <form id="location-offset-form">
   <h2>Offset locations</h2><p id="location-offset-count"></p>
@@ -159,7 +174,7 @@
  </form>
 </dialog>
 </main>
-<footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span>WORLD · mm / degrees</span></footer>
+<footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span id="verification-status" aria-live="polite"></span><span>WORLD · mm / degrees</span></footer>
 </div>
 </div>
 <section id="robot-center" hidden class="floating-panel" aria-label="Robot center"><div class="floating-title"><strong>Robot Center</strong><button id="close-robot-center" aria-label="Close robot center">×</button></div><div class="floating-body"><div id="robot-center-list" class="robot-center-list" role="group" aria-label="Study robots"></div>

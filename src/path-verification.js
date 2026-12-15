@@ -177,7 +177,7 @@ export function verifyPath(input,{maxAnalysisSamples=VERIFICATION_LIMITS.maxAnal
           const differences=end.map((q,i)=>({joint:model.joints[i],delta:Math.abs(q-target.joints[i])})).filter(item=>item.delta>VERIFICATION_LIMITS.endpointJointError);
           if(differences.length)issues.push(issue('endpoint-configuration','error','LIN ends in a different joint configuration: '+differences.map(item=>item.joint.name+' Δ'+display(item.delta)+' '+unit(item.joint)).join(', ')+'.',1));
         }
-        if(segmentChecked){if(connected)verifiedSegments++;else independentSegments++;}
+        if(segmentChecked){if(connected&&!issues.some(i=>i.severity==='error'||i.severity==='incomplete'))verifiedSegments++;else if(!connected)independentSegments++;}
       }catch(error){
         solverSteps+=error.solverSteps??0;
         const incomplete=error.code==='sampling-limit';

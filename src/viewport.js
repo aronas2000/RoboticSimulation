@@ -454,17 +454,18 @@ export class Viewport {
     }
   }
 
-  setPath(traces, targets, toolLength, selectedId, model = this.model, owner, robot) {
+  setPath(traces, targets, toolLength, selectedId, model = this.model, owner, robot, verificationStates) {
+    const verificationColors={pass:'#52c78a',warning:'#f6c453',error:'#ff5865',incomplete:'#a2acb9'};
     this.clearGroup(this.path);
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: targets[i]?.motion === 'LIN' ? '#00d8ff' : '#8aa1b7', transparent: true, opacity: 0.8 }));
+      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: verificationColors[verificationStates?.get(targets[i]?.id)] ?? (targets[i]?.motion === 'LIN' ? '#00d8ff' : '#8aa1b7'), transparent: true, opacity: 0.8 }));
       this.path.add(line);
     });
     targets.forEach(target => {
       const selected = selectedId instanceof Set ? selectedId.has(target.id) : target.id === selectedId;
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#ff5500' : '#00d8ff', depthTest: false }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: verificationColors[verificationStates?.get(target.id)] ?? (selected ? '#ff5500' : '#00d8ff'), depthTest: false }));
       marker.position.copy(forward(target.joints, robot ? toolArgument(robot,locationAssignment(target).toolId) : toolLength, model).position);
       marker.userData.location = { kind: 'location', id: target.id, ...owner };
       marker.renderOrder = 2;
