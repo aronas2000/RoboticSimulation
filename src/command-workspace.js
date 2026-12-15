@@ -1,5 +1,8 @@
 import {COMMANDS,RIBBON_TABS,COMMAND_BY_ID,FIXED_PINS,MAX_PINS,normalizePins,searchCommands} from './command-catalog.js';
 
+import {DesktopShell,AdaptiveRibbon,mountCommandTips} from './desktop-shell.js';
+import {visibleRibbonTabs,effectiveShortcuts,customizedShortcut,normalizeShell} from './desktop-shell-model.js';
+
 const STORAGE='taelox.quick-access.v1',TAB_STORAGE='taelox.ribbon-tab.v1';
 const $=id=>document.getElementById(id);
 const ns='http://www.w3.org/2000/svg';
@@ -34,7 +37,12 @@ export class CommandRegistry{
    }
   }
  }
- state(id){const def=COMMAND_BY_ID.get(id);return def?commandState(def,this.targets.get(id),this.context()):null;}
+ shortcuts(id){return effectiveShortcuts(id,this.getShellPrefs?.().shortcuts??{});}
+ stateFor(def,ctx){const control=this.targets.get(def.id),state=commandState(def,control,ctx),keys=this.shortcuts(def.id);
+  if(this.getShellPrefs)state.title=state.label+(keys.length?' ('+keys.join(' / ')+')':'')+' — '+def.description;
+  return state;
+ }
+ state(id){const def=COMMAND_BY_ID.get(id);return def?this.stateFor(def,this.context()):null;}
  execute(id){
   const def=COMMAND_BY_ID.get(id),control=this.targets.get(id),state=this.state(id);
   if(!state||state.disabled)return false;
@@ -57,6 +65,8 @@ export class CommandRegistry{
   if(button.disabled!==state.disabled)button.disabled=state.disabled;
   if(label.textContent!==state.label)label.textContent=state.label;
   if(button.title!==state.title)button.title=state.title;
+  const keys=this.shortcuts(def.id).map(k=>k==='Space'?'Space':k.replace('Ctrl+','Control+')).join(' ');
+  if(keys){if(button.getAttribute('aria-keyshortcuts')!==keys)button.setAttribute('aria-keyshortcuts',keys);}else if(button.hasAttribute('aria-keyshortcuts'))button.removeAttribute('aria-keyshortcuts');
   if(button.getAttribute('aria-label')!==state.label)button.setAttribute('aria-label',state.label);
   if(entry.showPressed&&(def.kind==='toggle'||this.targets.get(def.id)?.hasAttribute('aria-pressed'))&&button.getAttribute('aria-pressed')!==String(state.checked))button.setAttribute('aria-pressed',String(state.checked));
   if(def.dynamic==='aria'&&['play','context-play'].includes(def.id)){const use=button.querySelector('use'),href=state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play';if(use?.getAttribute('href')!==href)use?.setAttribute('href',href);}
@@ -64,11 +74,11 @@ export class CommandRegistry{
  refresh(){
   const ctx=this.context();
   for(const [id,aliases] of this.aliases){
-   const state=commandState(COMMAND_BY_ID.get(id),this.targets.get(id),ctx);
+   const state=this.stateFor(COMMAND_BY_ID.get(id),ctx);
    for(const alias of aliases){const disabled=String(state.disabled||!!alias.disabled);if(alias.getAttribute('aria-disabled')!==disabled)alias.setAttribute('aria-disabled',disabled);}
   }
   for(const [id,entries] of this.mirrors){
-   const def=COMMAND_BY_ID.get(id),state=commandState(def,this.targets.get(id),ctx);
+   const def=COMMAND_BY_ID.get(id),state=this.stateFor(def,ctx);
    for(const entry of entries){if(!entry.button.isConnected){entries.delete(entry);continue;}this.paint(entry,state,def);}
   }
  }
@@ -78,27 +88,60 @@ export function mountCommandWorkspace(registry){
  const pinMenu=$('quick-access-menu'),pinList=$('quick-access-options');
  let pins=normalizePins(read(STORAGE,null)),activeTab=read(TAB_STORAGE,'home'),selected=0,visibleResults=[];
  const groups=new Map(),tabButtons=[];
+ let context=null,tabSignature='',lastPermanent=activeTab;
+ const shell=new DesktopShell({report:registry.report,onChange:()=>{rebuildTabs(true);if(!searchPanel.hidden)updateSearch();}});
+ registry.getShellPrefs=()=>shell.prefs;
+ const adaptive=new AdaptiveRibbon({ribbon,registry,getPrefs:()=>shell.prefs});
+ mountCommandTips(registry);
  const makeButton=(id,cls='command',iconOnly=false)=>{const b=document.createElement('button');b.className=cls;return registry.register(id,b,{iconOnly});};
  const showTab=key=>{
-  if(!RIBBON_TABS.some(tab=>tab.key===key))key='home';
-  activeTab=key;write(TAB_STORAGE,key);
+  if(!groups.has(key))key=groups.has(lastPermanent)?lastPermanent:'home';
+  adaptive.close();
+  activeTab=key;if(!key.startsWith('context-')){lastPermanent=key;write(TAB_STORAGE,key);}
   for(const b of tabButtons){const active=b.dataset.ribbon===key;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;}
-  for(const [id,group] of groups)group.hidden=id!==key;
+  for(const [id,item] of groups)item.panel.hidden=id!==key;
   ribbon.setAttribute('aria-labelledby','ribbon-tab-'+key);ribbon.scrollLeft=0;registry.refresh();
+  adaptive.setGroups(groups.get(key)?.groups??[]);
  };
- for(const tab of RIBBON_TABS){
-  const button=document.createElement('button');button.type='button';button.id='ribbon-tab-'+tab.key;button.dataset.ribbon=tab.key;button.setAttribute('role','tab');button.setAttribute('aria-controls','ribbon');button.textContent=tab.label;
-  button.onclick=()=>showTab(tab.key);
-  button.onkeydown=event=>{const index=tabButtons.indexOf(button),next={ArrowLeft:(index+tabButtons.length-1)%tabButtons.length,ArrowRight:(index+1)%tabButtons.length,Home:0,End:tabButtons.length-1}[event.key];if(next===undefined)return;event.preventDefault();showTab(tabButtons[next].dataset.ribbon);tabButtons[next].focus();};
-  tabs.append(button);tabButtons.push(button);
-  const panel=document.createElement('div');panel.className='ribbon-tab-content';panel.dataset.tab=tab.key;
-  for(const [name,ids] of tab.groups){
-   const group=document.createElement('div');group.className='ribbon-group';const buttons=document.createElement('div');buttons.className='ribbon-buttons';
-   for(const id of ids)buttons.append(makeButton(id));const caption=document.createElement('small');caption.textContent=name;group.append(buttons,caption);panel.append(group);
+ function rebuildTabs(force=false){
+  const definitions=visibleRibbonTabs(shell.prefs,context),signature=JSON.stringify(definitions);
+  if(!force&&signature===tabSignature)return;
+  tabSignature=signature;const focused=document.activeElement,restoreFocus=tabs.contains(focused)||ribbon.contains(focused);
+  const focusedCommand=focused?.dataset?.command;
+  adaptive.close();tabs.replaceChildren();ribbon.replaceChildren();groups.clear();tabButtons.length=0;
+  for(const tab of definitions){
+   const button=document.createElement('button');button.type='button';button.id='ribbon-tab-'+tab.key;button.dataset.ribbon=tab.key;button.setAttribute('role','tab');button.setAttribute('aria-controls','ribbon');button.textContent=tab.label;
+   if(tab.context)button.classList.add('contextual-tab');if(tab.custom)button.classList.add('custom-tab');
+   button.onclick=()=>showTab(tab.key);
+   button.onkeydown=event=>{const index=tabButtons.indexOf(button),next={ArrowLeft:(index+tabButtons.length-1)%tabButtons.length,ArrowRight:(index+1)%tabButtons.length,Home:0,End:tabButtons.length-1}[event.key];if(next===undefined)return;event.preventDefault();showTab(tabButtons[next].dataset.ribbon);tabButtons[next].focus();};
+   tabs.append(button);tabButtons.push(button);
+   const panel=document.createElement('div');panel.className='ribbon-tab-content';panel.dataset.tab=tab.key;
+   const groupEntries=[];
+   for(const [i,[name,ids]] of tab.groups.entries()){
+    if(!ids.length)continue;
+    const group=document.createElement('div');group.className='ribbon-group';group.dataset.density='full';
+    const buttons=document.createElement('div');buttons.className='ribbon-buttons';
+    const caption=document.createElement('small');caption.textContent=name;
+    const menu=document.createElement('div');menu.className='shell-ribbon-menu';menu.id='ribbon-menu-'+tab.key+'-'+i;menu.setAttribute('popover','auto');menu.setAttribute('role','group');menu.setAttribute('aria-label',name+' commands');
+    const trigger=document.createElement('button');trigger.type='button';trigger.className='shell-group-trigger';trigger.setAttribute('popovertarget',menu.id);trigger.setAttribute('aria-label',name+' commands');
+    trigger.append(glyph(COMMAND_BY_ID.get(ids[0]).icon),document.createTextNode(name),glyph('chevron'));
+    for(const id of ids){buttons.append(makeButton(id));menu.append(makeButton(id,'shell-menu-command'));}
+    menu.addEventListener('beforetoggle',e=>{if(e.newState==='open'){
+     const rect=trigger.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(rect.left,innerWidth-244))+'px';menu.style.top=rect.bottom+4+'px';
+    }});
+    menu.addEventListener('toggle',e=>{if(e.newState==='open'){
+     const rect=menu.getBoundingClientRect(),anchor=trigger.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(anchor.left,innerWidth-rect.width-4))+'px';menu.style.top=Math.max(4,Math.min(anchor.bottom+4,innerHeight-rect.height-4))+'px';
+    }});
+    menu.addEventListener('click',e=>{if(e.target.closest('button[data-command]')&&!e.target.closest('button').disabled&&menu.matches(':popover-open'))menu.hidePopover();});
+    group.append(buttons,caption,trigger,menu);panel.append(group);groupEntries.push({group,ids,menu,trigger});
+   }
+   if(!groupEntries.length){const empty=document.createElement('span');empty.className='shell-ribbon-empty';empty.textContent='Add commands in Customize Desktop.';panel.append(empty);}
+   ribbon.append(panel);groups.set(tab.key,{panel,groups:groupEntries});
   }
-  ribbon.append(panel);groups.set(tab.key,panel);
+  showTab(activeTab);
+  if(restoreFocus){const panel=groups.get(activeTab)?.panel;const command=focusedCommand&&[...(panel?.querySelectorAll('.ribbon-buttons button')??[])].find(b=>b.dataset.command===focusedCommand&&!b.disabled);(command||tabButtons.find(b=>b.dataset.ribbon===activeTab))?.focus({preventScroll:true});}
  }
- showTab(activeTab);
+ rebuildTabs();
  function renderPins(){
   quick.replaceChildren();for(const id of pins)quick.append(makeButton(id,'quick-command',true));registry.refresh();
  }
@@ -122,12 +165,12 @@ export function mountCommandWorkspace(registry){
  }
  function runSearch(id){if(registry.state(id)?.disabled){registry.report?.('Command is unavailable in the current context.');return;}closeSearch();search.value='';registry.execute(id);if(!document.querySelector('dialog[open]')&&document.activeElement===search)$('viewport')?.focus();}
  function updateSearch(){
-  const matches=searchCommands(search.value);results.replaceChildren();visibleResults=[];
+  const matches=searchCommands(search.value,COMMANDS.map(def=>({...def,shortcuts:registry.shortcuts(def.id)})));results.replaceChildren();visibleResults=[];
   for(const def of matches.slice(0,30)){
    const state=registry.state(def.id),b=document.createElement('button');b.type='button';b.className='command-search-result';b.id='search-result-'+def.id;b.dataset.command=def.id;
    b.setAttribute('role','option');b.setAttribute('aria-disabled',String(state.disabled));b.tabIndex=-1;b.title=state.title;
    const text=document.createElement('span'),label=document.createElement('strong'),detail=document.createElement('small');label.textContent=state.label;detail.textContent=def.category+' · '+def.description;text.append(label,detail);
-   const key=document.createElement('kbd');key.textContent=def.shortcuts[0]??'';b.append(glyph(def.icon),text,key);b.onclick=()=>runSearch(def.id);results.append(b);visibleResults.push(b);
+   const key=document.createElement('kbd');key.textContent=registry.shortcuts(def.id)[0]??'';b.append(glyph(def.icon),text,key);b.onclick=()=>runSearch(def.id);results.append(b);visibleResults.push(b);
   }
   if(!visibleResults.length){const p=document.createElement('p');p.className='command-search-empty';p.textContent='No matching commands.';results.append(p);}
   searchPanel.hidden=false;search.setAttribute('aria-expanded','true');selected=Math.max(0,visibleResults.findIndex(b=>b.getAttribute('aria-disabled')==='false'));selectResult(selected);
@@ -142,8 +185,11 @@ export function mountCommandWorkspace(registry){
  document.addEventListener('pointerdown',event=>{if(!event.target.closest('#command-search-shell'))closeSearch();});
  $('command-search-button').onclick=()=>{search.focus();updateSearch();};
  function refresh(){
-  registry.refresh();
+  registry.refresh();adaptive.schedule();
   if(!searchPanel.hidden)for(const b of visibleResults){const state=registry.state(b.dataset.command);if(b.getAttribute('aria-disabled')!==String(state.disabled))b.setAttribute('aria-disabled',String(state.disabled));if(b.querySelector('strong').textContent!==state.label)b.querySelector('strong').textContent=state.label;if(b.title!==state.title)b.title=state.title;}
  }
- renderPins();return {refresh,closeSearch,focusSearch:()=>{search.focus();updateSearch();},showTab};
+ renderPins();return {refresh,closeSearch,focusSearch:()=>{search.focus();updateSearch();},showTab,
+  setContext:value=>{context=value;rebuildTabs();},
+  shortcut:(event,ctx,defaultId)=>customizedShortcut(event,ctx,shell.prefs.shortcuts,defaultId)
+ };
 }

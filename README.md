@@ -93,3 +93,5 @@ See [Advanced Docking and Workspace Customization](docs/WORKSPACE_DOCKING.md) fo
 See [Sequence Editor](docs/SEQUENCE_EDITOR.md) for multi-robot operation scheduling, event dependencies and coordinated preview.
 
 See [Unified Engineering Context and Simulation Architecture](docs/ENGINEERING_CONTEXT.md) for shared selection/context and playback controls.
+
+See [Professional Desktop Shell and UI Refinement](docs/DESKTOP_SHELL.md) for adaptive groups, contextual tabs, command tips and browser-local ribbon and keyboard customization.

@@ -54,6 +54,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Unified Engineering Context and Simulation Architecture](ENGINEERING_CONTEXT.md) introduces an immutable session context consumed by the viewers and a persistent transport with explicit operation/cell-sequence scope, shared speed, scope-aware play/stop/seek/step, and ownership-aware cross-operation location selection. Existing Study state, path motion validation and non-destructive sequence preview are retained. Hosted acceptance and private Sites deployment are separate from GitHub CI.
 
+## PS-style UI/UX milestone 10
+
+[Professional Desktop Shell and UI Refinement](DESKTOP_SHELL.md) adds adaptive ribbon groups, contextual tabs, locally persisted custom ribbon and keyboard preferences, richer command descriptions and original engineering icons. All commands remain registry-backed. No Study schema changes. Verify CI and hosted interaction acceptance separately.
+
 ## Architecture
 
 | Area | Entry points |
@@ -72,6 +76,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Professional Path Editor | `src/path-editor-model.js`, `src/path-editor-workspace.js`, `src/path-editor.css`, `src/cycle-time.js` |
 | Object and Operation Viewers | `src/tree-viewers.js`, `src/tree-layout.js`, `src/tree-viewers.css` |
 | Graphic Viewer interactions | `src/viewport.js`, `src/picking.js`, `src/viewer-interactions.js`, `src/viewer-workspace.js`, `src/graphic-viewer.css` |
+| Professional desktop shell | `src/desktop-shell-model.js`, `src/desktop-shell.js`, `src/desktop-shell.css` |
 | Ribbon / command architecture | `src/command-catalog.js`, `src/command-workspace.js`, `src/command-workspace.css` |
 | Continuous collision and swept envelopes | `src/collision.js`, `src/mesh-bvh.js`, `src/swept-volume.js`, `src/continuous-collision.js`, `src/collision-worker.js` |
 | Tests and CI | `test/`, `.github/workflows/ci.yml` |

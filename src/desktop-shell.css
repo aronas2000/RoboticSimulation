@@ -1,0 +1,60 @@
+/* Release 10: compact engineering chrome; all commands remain registry-backed. */
+#open-shell-settings{height:26px;min-width:26px;border:1px solid transparent;border-radius:3px}
+#open-shell-settings:hover:not(:disabled){background:var(--hover);border-color:var(--border)}
+#ribbon-tabs .contextual-tab{color:var(--cyan);background:#15343e;border-top:2px solid var(--cyan)}
+#ribbon-tabs .contextual-tab.active{background:var(--selected)}
+#ribbon-tabs .custom-tab{border-top:2px solid #6d8797}
+#ribbon .ribbon-tab-content{gap:3px;min-width:max-content}
+#ribbon .ribbon-group{flex:0 0 auto;position:relative;padding:0 7px;min-width:0}
+#ribbon .ribbon-group>small{display:block;height:14px;font-size:10px;line-height:14px;overflow:hidden;text-overflow:ellipsis}
+#ribbon .ribbon-group .ribbon-buttons{height:65px;gap:3px}
+#ribbon .ribbon-group .command{min-width:60px;max-width:98px;padding:3px 5px;gap:4px;flex-direction:column;align-items:center;text-align:center;font-size:11px;line-height:1.12}
+#ribbon .ribbon-group .command>svg{width:25px;height:25px}
+#ribbon .ribbon-group .command-label{white-space:normal}
+#ribbon .shell-group-trigger{display:none}
+#ribbon .ribbon-group[data-density=compact] .ribbon-buttons{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,minmax(0,1fr));height:65px;gap:2px}
+#ribbon .ribbon-group[data-density=compact] .command{flex-direction:row;justify-content:flex-start;text-align:left;min-width:0;max-width:122px;padding:1px 4px;gap:4px}
+#ribbon .ribbon-group[data-density=compact] .command>svg{width:17px;height:17px}
+#ribbon .ribbon-group[data-density=compact] .command-label{white-space:normal;font-size:10px}
+#ribbon .ribbon-group[data-density=collapsed]>.ribbon-buttons,#ribbon .ribbon-group[data-density=collapsed]>small{display:none}
+#ribbon .ribbon-group[data-density=collapsed]>.shell-group-trigger{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:76px;max-width:76px;height:100%;padding:3px;font-size:10px;line-height:1.1;border:1px solid var(--border);border-radius:2px;background:var(--control);color:var(--aluminum)}
+.shell-group-trigger>svg:first-child{width:23px;height:23px;color:var(--cyan)}
+.shell-group-trigger>svg:last-child{width:13px;height:13px}
+.shell-group-trigger:hover:not(:disabled){background:var(--selected)!important;border-color:var(--cyan)!important}
+.compact-ribbon #ribbon .ribbon-group[data-density=compact] .ribbon-buttons{height:36px;grid-template-rows:repeat(2,minmax(0,1fr))}
+.compact-ribbon #ribbon .ribbon-group[data-density=compact] .command>svg{width:14px;height:14px}
+.compact-ribbon #ribbon .ribbon-group[data-density=compact] .command{padding:0 3px;line-height:1;gap:3px}
+.compact-ribbon #ribbon .ribbon-group>small{height:12px;line-height:12px;font-size:9px}
+.compact-ribbon #ribbon .shell-group-trigger{flex-direction:row;flex-wrap:wrap;width:90px;max-width:90px}
+.compact-ribbon #ribbon .shell-group-trigger>svg:first-child{width:17px;height:17px}
+.shell-ribbon-menu{position:fixed;inset:auto;margin:0;width:240px;max-width:calc(100vw - 8px);max-height:calc(100dvh - 8px);overflow:auto;padding:4px;background:var(--graphite);color:var(--aluminum);border:1px solid var(--border);border-radius:3px;box-shadow:0 8px 24px #0009}
+.shell-menu-command{width:100%;display:flex;align-items:center;gap:7px;text-align:left;padding:6px;border:1px solid transparent;border-radius:2px;background:transparent;color:var(--aluminum);font:inherit;font-size:12px}
+.shell-menu-command>svg{width:18px;height:18px;color:var(--cyan)}
+.shell-menu-command:hover:not(:disabled),.shell-menu-command[aria-pressed=true]{background:var(--selected);border-color:var(--border)}
+.shell-ribbon-empty{align-self:center;color:var(--muted);padding:8px}
+.shell-command-tip{position:fixed;z-index:1000;pointer-events:none;max-width:min(280px,calc(100vw - 12px));display:grid;gap:4px;padding:9px 11px;color:var(--aluminum);background:var(--graphite);border:1px solid var(--border);border-radius:3px;box-shadow:0 6px 18px #0009;font-size:12px;line-height:1.35}
+.shell-command-tip .tip-category,.shell-command-tip kbd{color:var(--muted);font-size:10px}
+#shell-settings-dialog{width:min(900px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);padding:0}
+#shell-settings-form{display:flex;flex-direction:column;max-height:calc(100dvh - 26px)}
+#shell-settings-form .dialog-heading,#shell-settings-form .dialog-actions{flex:none}
+.shell-settings-body{overflow:auto;min-height:0;padding:10px 14px;display:grid;gap:10px}
+.shell-settings-body fieldset{min-width:0;margin:0;padding:9px;border:1px solid var(--border)}
+.shell-settings-body legend{color:var(--aluminum);font-weight:600;font-size:12px;padding:0 5px}
+.shell-check{display:inline-flex;align-items:center;gap:4px;margin:2px 16px 2px 0;font-size:12px}
+.shell-custom-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.shell-custom-grid section{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:11px}
+.shell-custom-grid select,.shell-custom-grid input,.shell-key-grid select{width:100%;min-width:0;padding:4px;border:1px solid var(--border);border-radius:2px;font:inherit}
+.shell-custom-grid select[size]{min-height:100px}
+.shell-list-tools,.shell-add-row{display:flex;gap:3px;flex-wrap:wrap}
+.shell-add-row input{flex:1 1 90px;width:auto}
+.shell-settings-body button{background:var(--control);color:var(--aluminum);border:1px solid var(--border);border-radius:2px;padding:4px 6px;font-size:11px}
+.shell-settings-body button:hover:not(:disabled){border-color:var(--cyan)}
+.shell-key-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto auto auto;align-items:end;gap:6px;font-size:11px}
+.shell-key-grid label{display:grid;gap:4px}
+#shell-key-current{align-self:center;color:var(--muted)}
+.shell-note,#shell-settings-status{font-size:11px;margin:0}
+#shell-settings-status.error{color:var(--danger)}
+.shell-reset{margin-right:auto}
+@media(max-width:1100px){#ribbon .ribbon-group .ribbon-buttons,#ribbon .ribbon-group[data-density=compact] .ribbon-buttons{height:55px}.compact-ribbon #ribbon .ribbon-group[data-density=compact] .ribbon-buttons{height:36px}}
+@media(max-width:720px){.shell-custom-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.shell-key-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.shell-settings-body{padding:8px}}
+@media(prefers-reduced-motion:reduce){.shell-command-tip,.shell-ribbon-menu{animation:none!important;transition:none!important}}

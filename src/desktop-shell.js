@@ -79,7 +79,7 @@ export class AdaptiveRibbon{
  schedule(){if(this.pending)return;this.pending=true;requestAnimationFrame(()=>{this.pending=false;this.fit();});}
  fit(){
   if(!this.ribbon.clientWidth||!this.groups.length)return;
-  const prefs=this.getPrefs(),compact=$('workspace').classList.contains('compact-ribbon'),available=this.ribbon.clientWidth-16;
+  const prefs=this.getPrefs(),compact=$('workspace').classList.contains('compact-ribbon'),available=Math.max(0,this.ribbon.clientWidth-16);
   const signature=JSON.stringify([available,prefs.adaptive,compact,this.groups.map(g=>g.ids.map(id=>this.registry.state(id)?.label))]);
   if(signature===this.key)return;this.key=signature;
   const focused=document.activeElement,focusGroup=this.groups.find(g=>g.group.contains(focused));
@@ -91,7 +91,10 @@ export class AdaptiveRibbon{
   }
   const modes=fitRibbon(widths,available,{adaptive:prefs.adaptive,compact});
   this.groups.forEach((g,i)=>{g.group.dataset.density=modes[i];});
-  if(focusGroup&&focusGroup.group.dataset.density==='collapsed'&&focused!==focusGroup.trigger)focusGroup.trigger.focus({preventScroll:true});
+  if(focusGroup){
+   if(focusGroup.group.dataset.density==='collapsed'&&focused!==focusGroup.trigger)focusGroup.trigger.focus({preventScroll:true});
+   else if(focusGroup.group.dataset.density!=='collapsed'&&focused===focusGroup.trigger)(focusGroup.group.querySelector('.ribbon-buttons button:not(:disabled)')||document.querySelector('#ribbon-tabs [aria-selected=true]'))?.focus({preventScroll:true});
+  }
  }
 }
 // Rich tooltips are non-interactive; browser-native title remains a fallback

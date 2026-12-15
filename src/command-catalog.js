@@ -165,7 +165,7 @@ export function normalizePins(value){
  return [...new Set(pins.filter(id=>COMMAND_BY_ID.has(id)&&!FIXED_PINS.includes(id)))].slice(0,MAX_PINS);
 }
 export function searchCommands(query,definitions=COMMANDS){
- const words=String(query??'').toLowerCase().trim().split(/\\s+/).filter(Boolean);
+ const words=String(query??'').toLowerCase().trim().split(/\s+/).filter(Boolean);
  return definitions.map(def=>{
   const label=def.label.toLowerCase(),text=[def.label,def.category,def.description,...def.shortcuts,def.id].join(' ').toLowerCase();
   return {def,match:words.every(word=>text.includes(word)),score:words.reduce((n,word)=>n+(label.startsWith(word)?5:label.includes(word)?3:0),0)};
