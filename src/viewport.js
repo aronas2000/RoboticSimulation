@@ -170,7 +170,7 @@ export class Viewport {
       const start = pointerStart;
       pointerStart = null;
       if (!start || event.button !== 0 || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
-      this.onPick(this.pickAt(event, true, true));
+      this.onPick(this.pickAt(event, true, true), event);
     });
   }
 
@@ -432,7 +432,7 @@ export class Viewport {
       this.path.add(line);
     });
     targets.forEach(target => {
-      const selected = target.id === selectedId;
+      const selected = selectedId instanceof Set ? selectedId.has(target.id) : target.id === selectedId;
       const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#ff5500' : '#00d8ff', depthTest: false }));
       marker.position.copy(forward(target.joints, toolLength, model).position);
       marker.userData.location = { kind: 'location', id: target.id, ...owner };

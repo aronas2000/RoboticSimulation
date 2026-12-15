@@ -15,6 +15,7 @@ import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
+import { selectLocations, selectedLocations, moveLocations, reverseLocations, insertionIndex, copyLocations, batchLocations, transformLocations, CommandHistory } from './path-editing.js';
 import { bindRibbonTabs, trackDrag, WorkspaceLayout } from './workspace-layout.js';
 
 const $ = id => document.getElementById(id);
@@ -47,7 +48,11 @@ const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
 let selection = null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
-let selectedId = activePath.targets[0]?.id ?? null;
+let selectedId = null;
+let selectedIds = new Set();
+let selectionAnchor = null;
+let locationClipboard = null;
+const history = new CommandHistory();
 let browsedOperation = null;
 let program;
 let programError = '';
@@ -120,7 +125,7 @@ function stop() {
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedId, activeModel(), locationOwner());
+  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner());
 }
 
 function selectedTarget() { return activePath.targets.find(target => target.id === selectedId); }
@@ -131,46 +136,69 @@ function isCurrentLocation(owner) {
   return owner.robotId === robotId(motion) && owner.pathId === activePath.id;
 }
 
+function chosenLocations() { return selectedLocations(activePath.targets, selectedIds); }
+
 function renderLocationProperties() {
-  if (selection?.kind !== 'location') return;
-  const target = selectedTarget();
-  $('location-properties').hidden = !target;
-  if (!target) {
-    $('selection-properties').textContent = 'No location selected.';
-    return;
-  }
-  $('selection-properties').textContent = target.name;
+  const targets = selection?.kind === 'location' ? chosenLocations() : [];
+  $('location-properties').hidden = $('location-batch-form').hidden = !targets.length;
+  if (!targets.length) return;
+  const common = field => targets.every(target => target[field] === targets[0][field]);
+  $('selection-properties').textContent = targets.length === 1 ? targets[0].name : targets.length + ' locations selected';
   $('location-robot').textContent = robotName();
   $('location-operation').textContent = activePath.name;
-  $('location-motion').textContent = target.motion;
-  $('location-speed').textContent = target.motion === 'PTP' ? `${target.speed}%` : `${target.speed} mm/s`;
+  $('location-motion').textContent = common('motion') ? targets[0].motion : 'Mixed';
+  $('location-speed').textContent = common('motion') && common('speed')
+    ? targets[0].speed + (targets[0].motion === 'PTP' ? '%' : ' mm/s') : 'Mixed';
+  $('batch-motion').value = '';
+  $('batch-speed').value = '';
 }
 
-function setLocationSelection(id) {
-  if (!activePath.targets.some(target => target.id === id)) return false;
-  selectedId = id;
-  browsedOperation = { ...locationOwner(), locationId: id };
-  selection = { kind: 'location', id, ...locationOwner() };
+function resetLocationSelection() {
+  selectedId = null;
+  selectedIds = new Set();
+  selectionAnchor = null;
+}
+
+function applyLocationSelection(ids, primary, anchor = primary) {
+  selectedIds = new Set(activePath.targets.filter(target => ids.includes(target.id)).map(target => target.id));
+  selectedId = selectedIds.has(primary) ? primary : [...selectedIds].at(-1) ?? null;
+  selectionAnchor = anchor;
+  if (!selectedId) {
+    if (selection?.kind === 'location') clearSelection();
+    return;
+  }
+  browsedOperation = { ...locationOwner(), locationId: selectedId };
+  selection = { kind: 'location', id: selectedId, ...locationOwner() };
   viewport?.select(null);
   for (const panel of ['asset-properties', 'library-robot-properties', 'link-properties']) $(panel).hidden = true;
   renderObjects();
+}
+
+function setLocationSelection(id, modifiers = {}) {
+  if (!activePath.targets.some(target => target.id === id)) return false;
+  const result = selectLocations(activePath.targets, [...selectedIds], selectionAnchor, id, {
+    toggle: Boolean(modifiers.ctrlKey || modifiers.metaKey),
+    range: Boolean(modifiers.shiftKey),
+  });
+  applyLocationSelection(result.ids, result.primary, result.anchor);
   return true;
 }
 
-function selectTarget(id, reveal = true) {
-  if (!setLocationSelection(id)) return;
+function selectTarget(id, reveal = true, modifiers = {}) {
+  if (!setLocationSelection(id, modifiers)) return;
   for (const row of $('targets-body').rows) {
-    const selected = row.dataset.id === id;
+    const selected = selectedIds.has(row.dataset.id);
     row.classList.toggle('selected', selected);
     row.querySelector('[data-select-location]').setAttribute('aria-pressed', String(selected));
   }
+  $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}${selectedIds.size ? ` · ${selectedIds.size} selected` : ''}`;
   renderLocationProperties();
   updateSelectionCommands();
   renderOperations();
   redrawPath();
   if (reveal) {
     showPaths();
-    $('targets-body').querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    $('targets-body').querySelector('[data-id="' + CSS.escape(id) + '"]')?.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -189,7 +217,7 @@ function goToLocation(id, owner = locationOwner()) {
 }
 
 function renderRows() {
-  $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}`;
+  $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}${selectedIds.size ? ` · ${selectedIds.size} selected` : ''}`;
   $('path-robot').textContent = JOINTS.length ? robotName() : 'Select a robot';
   $('path-select').replaceChildren(...motion.paths.map(path => new Option(path.name, path.id)));
   $('path-select').value = activePath.id ?? '';
@@ -197,18 +225,14 @@ function renderRows() {
   $('empty-targets').hidden = activePath.targets.length !== 0;
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
-    return `<tr data-id="${escape(target.id)}" class="${target.id === selectedId ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
-      <td class="target-index"><button type="button" class="location-index" data-select-location aria-label="Select ${escape(target.name)}" aria-pressed="${target.id === selectedId}">${String(i + 1).padStart(2, '0')}</button></td>
+    return `<tr data-id="${escape(target.id)}" class="${selectedIds.has(target.id) ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
+      <td class="target-index"><button type="button" class="location-index" data-select-location aria-label="Select ${escape(target.name)}" aria-pressed="${selectedIds.has(target.id)}">${String(i + 1).padStart(2, '0')}</button></td>
       <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
       <td><select class="motion-select ${target.motion === 'LIN' ? 'lin' : ''}" aria-label="Target ${i + 1} motion"><option${target.motion === 'PTP' ? ' selected' : ''}>PTP</option><option${target.motion === 'LIN' ? ' selected' : ''}>LIN</option></select></td>
       <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
-  const index = activePath.targets.findIndex(target => target.id === selectedId);
-  $('target-up').disabled = index <= 0;
-  $('target-down').disabled = index < 0 || index === activePath.targets.length - 1;
-  $('delete-target').disabled = index < 0;
   renderLocationProperties();
   updateSelectionCommands();
 }
@@ -296,7 +320,8 @@ function renderRobotCenter() {
 function updateSelectionCommands() {
   const selectedRobot = (selection?.kind === 'robot' && robotFor(selection.id) === motion)
     || (selection?.kind === 'location' && isCurrentLocation(selection));
-  $('go-to-location').disabled = !selectedTarget();
+  $('go-to-location').disabled = selectedIds.size !== 1;
+  updatePathCommands();
   const robotCommandUnavailable = !activePath.id || !selectedRobot;
   $('teach-target').disabled = robotCommandUnavailable || !canTeach();
   $('editor-teach-location').disabled = $('teach-target').disabled;
@@ -305,7 +330,7 @@ function updateSelectionCommands() {
   $('delete-path').disabled = motion.paths.length < 2;
   $('reset-playback').disabled = !activePath.id;
   $('set-start').disabled = robotCommandUnavailable;
-  $('update-target').disabled = robotCommandUnavailable || !selectedTarget();
+  $('update-target').disabled = robotCommandUnavailable || selectedIds.size !== 1;
   $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !activePath.targets.length;
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
 }
@@ -343,55 +368,184 @@ $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-
 $('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0));
 $('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
-$('set-start').addEventListener('click', () => { activePath.startJoints = [...motion.currentJoints]; changed(); toast('Program start set to the current joint position.'); });
-$('teach-target').addEventListener('click', () => {
-  if (!canTeach()) return;
+$('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
+function pathSnapshot() {
+  return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths),
+    selectedIds: [...selectedIds], primary: selectedId, anchor: selectionAnchor };
+}
+
+function pathEdit(label, mutate) {
+  if (!activePath.id) return;
   stop();
-  const target = { id: crypto.randomUUID(), name: `Target ${String(activePath.targets.length + 1).padStart(2, '0')}`, joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
-  activePath.targets.push(target);
-  setLocationSelection(target.id);
+  const before = pathSnapshot();
+  try { mutate(); }
+  catch (error) { toast(error.message, true); return; }
+  if (history.record(label, before, pathSnapshot())) changed();
+  else { renderRows(); renderOperations(); redrawPath(); }
+}
+
+function restorePathSnapshot(state) {
+  const robot = robotFor(state.robotId);
+  if (!robot) throw Error('The original robot is no longer in this Study.');
+  stop();
+  robot.paths = state.paths;
+  selectRobot(robot, undefined, state.pathId);
+  applyLocationSelection(state.selectedIds, state.primary, state.anchor);
   changed();
-  switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
-  $('targets-body').lastElementChild?.scrollIntoView({ block: 'nearest' });
-  toast('Current joint position taught as a new target.');
-});
-$('update-target').addEventListener('click', () => {
-  const target = selectedTarget();
-  if (!target) return;
-  target.joints = [...motion.currentJoints];
-  changed();
-  toast(`Updated “${target.name}” with the current pose.`);
-});
-$('delete-target').addEventListener('click', () => {
-  const index = activePath.targets.findIndex(target => target.id === selectedId);
-  if (index < 0) return;
-  activePath.targets.splice(index, 1);
-  selectedId = activePath.targets[Math.min(index, activePath.targets.length - 1)]?.id ?? null;
-  if (selection?.kind === 'location') {
-    if (selectedId) setLocationSelection(selectedId);
-    else {
-      browsedOperation = null;
-      clearSelection();
+}
+
+function historyCommand(direction) {
+  const label = direction === 'undo' ? history.undoLabel : history.redoLabel;
+  try {
+    if (history[direction](restorePathSnapshot)) {
+      updatePathCommands();
+      toast((direction === 'undo' ? 'Undid: ' : 'Redid: ') + label);
     }
-  }
-  changed();
-});
-for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
-  $(id).addEventListener('click', () => {
-    const i = activePath.targets.findIndex(target => target.id === selectedId);
-    if (i < 0 || i + direction < 0 || i + direction >= activePath.targets.length) return;
-    [activePath.targets[i], activePath.targets[i + direction]] = [activePath.targets[i + direction], activePath.targets[i]];
-    changed();
+  } catch (error) { toast(error.message, true); }
+}
+
+function resetPathHistory() {
+  history.clear();
+  locationClipboard = null;
+  updatePathCommands();
+}
+
+function remainingCapacity() {
+  return MAX_ROBOT_TARGETS - motion.paths.reduce((total, path) => total + path.targets.length, 0);
+}
+
+function updatePathCommands() {
+  const count = selectedIds.size;
+  const targets = activePath.targets;
+  const ids = [...selectedIds];
+  const capacity = remainingCapacity();
+  const canMove = direction => moveLocations(targets, ids, direction).some((target, i) => target !== targets[i]);
+  $('target-up').disabled = !canMove(-1);
+  $('target-down').disabled = !canMove(1);
+  $('delete-target').disabled = !count;
+  $('location-copy').disabled = $('location-cut').disabled = !count;
+  $('location-duplicate').disabled = !count || count > capacity;
+  $('location-paste').disabled = !activePath.id || !locationClipboard || locationClipboard.robotId !== robotId(motion) || locationClipboard.targets.length > capacity;
+  $('location-reverse').disabled = count < 2;
+  $('location-insert-before').disabled = $('location-insert-after').disabled = !count || capacity < 1;
+  $('location-offset').disabled = !count;
+  $('path-undo').disabled = !history.undoLabel;
+  $('path-redo').disabled = !history.redoLabel;
+  $('path-undo').title = history.undoLabel ? 'Undo ' + history.undoLabel + ' (Ctrl+Z)' : 'Undo (Ctrl+Z)';
+  $('path-redo').title = history.redoLabel ? 'Redo ' + history.redoLabel + ' (Ctrl+Y)' : 'Redo (Ctrl+Y)';
+}
+
+function teachLocation(index = activePath.targets.length) {
+  if (!canTeach()) return;
+  pathEdit('Teach location', () => {
+    const target = { id: crypto.randomUUID(), name: 'Target ' + String(activePath.targets.length + 1).padStart(2, '0'),
+      joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
+    activePath.targets.splice(index, 0, target);
+    setLocationSelection(target.id);
+  });
+  showPaths();
+  $('targets-body').querySelector('[data-id="' + CSS.escape(selectedId ?? '') + '"]')?.scrollIntoView({block:'nearest'});
+}
+
+function deleteLocations(label = 'Delete locations') {
+  if (!selectedIds.size) return;
+  pathEdit(label, () => {
+    const index = activePath.targets.findIndex(target => selectedIds.has(target.id));
+    activePath.targets = activePath.targets.filter(target => !selectedIds.has(target.id));
+    const next = activePath.targets[Math.min(index, activePath.targets.length - 1)];
+    if (next) setLocationSelection(next.id);
+    else selectRobot(motion);
   });
 }
+
+function copySelection(cut = false) {
+  const targets = chosenLocations();
+  if (!targets.length) return;
+  locationClipboard = { robotId: robotId(motion), targets: structuredClone(targets) };
+  if (cut) deleteLocations('Cut locations');
+  else { updatePathCommands(); toast('Copied ' + targets.length + ' location(s).'); }
+}
+
+function insertCopies(duplicate = false) {
+  const source = duplicate ? chosenLocations() : locationClipboard?.robotId === robotId(motion) ? locationClipboard.targets : [];
+  if (!source?.length || source.length > remainingCapacity() || !activePath.id) return;
+  pathEdit(duplicate ? 'Duplicate locations' : 'Paste locations', () => {
+    const copies = copyLocations(source);
+    activePath.targets.splice(insertionIndex(activePath.targets, [...selectedIds]), 0, ...copies);
+    applyLocationSelection(copies.map(target => target.id), copies.at(-1).id, copies[0].id);
+  });
+  showPaths();
+}
+
+$('teach-target').addEventListener('click', () => teachLocation());
+$('update-target').addEventListener('click', () => {
+  const target = selectedIds.size === 1 && selectedTarget();
+  if (target) pathEdit('Update location', () => { target.joints = [...motion.currentJoints]; });
+});
+$('delete-target').addEventListener('click', () => deleteLocations());
+for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
+  $(id).addEventListener('click', () => pathEdit('Move locations', () => {
+    activePath.targets = moveLocations(activePath.targets, selectedIds, direction);
+  }));
+}
+$('path-undo').onclick = () => historyCommand('undo');
+$('path-redo').onclick = () => historyCommand('redo');
+$('location-copy').onclick = () => copySelection();
+$('location-cut').onclick = () => copySelection(true);
+$('location-paste').onclick = () => insertCopies();
+$('location-duplicate').onclick = () => insertCopies(true);
+$('location-reverse').onclick = () => pathEdit('Reverse selected locations', () => {
+  activePath.targets = reverseLocations(activePath.targets, selectedIds);
+});
+$('location-insert-before').onclick = () => teachLocation(insertionIndex(activePath.targets, [...selectedIds], true));
+$('location-insert-after').onclick = () => teachLocation(insertionIndex(activePath.targets, [...selectedIds]));
+$('location-batch-form').onsubmit = event => {
+  event.preventDefault();
+  const motion = $('batch-motion').value;
+  const text = $('batch-speed').value.trim();
+  const speed = text === '' ? null : Number(text);
+  if (!motion && speed === null) return;
+  pathEdit('Edit location motion and speed', () => {
+    activePath.targets = batchLocations(activePath.targets, [...selectedIds], { motion, speed });
+  });
+};
+$('location-offset').onclick = () => {
+  if (!selectedIds.size) return;
+  $('location-offset-form').reset();
+  $('location-offset-count').textContent = chosenLocations().length + ' selected location(s)';
+  $('location-offset-dialog').showModal();
+};
+$('cancel-location-offset').onclick = () => $('location-offset-dialog').close();
+$('location-offset-form').onsubmit = event => {
+  event.preventDefault();
+  const delta = Object.fromEntries(placementFields.map(key => [key, Number($('offset-' + key).value)]));
+  if (Object.values(delta).some(value => !Number.isFinite(value))) return toast('Enter finite offsets.', true);
+  try {
+    const targets = transformLocations(activePath.targets, selectedIds, target => {
+      const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
+      for (const key of placementFields) pose[key] += delta[key];
+      const solution = inverse(matrixFromPose(pose), target.joints, motion.toolLength);
+      return solution.ok ? solution.joints : null;
+    });
+    $('location-offset-dialog').close();
+    pathEdit('Offset locations', () => { activePath.targets = targets; });
+  } catch (error) { toast(error.message, true); }
+};
 
 $('targets-body').addEventListener('click', event => {
   const row = event.target.closest('tr');
   if (!row) return;
   if (event.target.closest('.target-go')) goToLocation(row.dataset.id);
-  else selectTarget(row.dataset.id, !event.target.closest('input,select'));
+  else if (!event.target.closest('input,select')) selectTarget(row.dataset.id, true, event);
+  else if (!selectedIds.has(row.dataset.id) || selectedIds.size !== 1) selectTarget(row.dataset.id, false);
 });
-$('go-to-location').onclick = () => goToLocation(selectedId);
+$('targets-body').addEventListener('contextmenu', event => {
+  const row = event.target.closest('tr');
+  if (!row || event.target.closest('input,select')) return;
+  event.preventDefault();
+  showLocationActions(row.dataset.id, event, row.getBoundingClientRect());
+});
+$('go-to-location').onclick = () => { if (selectedIds.size === 1) goToLocation(selectedId); };
 $('targets-body').addEventListener('change', event => {
   const row = event.target.closest('tr');
   const target = activePath.targets.find(t => t.id === row?.dataset.id);
@@ -399,10 +553,12 @@ $('targets-body').addEventListener('change', event => {
   const input = event.target;
   if (input.classList.contains('target-name')) {
     if (!input.value.trim()) { input.value = target.name; return; }
-    target.name = input.value.trim().slice(0, 64);
+    pathEdit('Rename location', () => { target.name = input.value.trim().slice(0, 64); });
   } else if (input.classList.contains('motion-select')) {
-    target.motion = input.value;
-    target.speed = target.motion === 'PTP' ? 30 : 150;
+    pathEdit('Change location motion', () => {
+      target.motion = input.value;
+      target.speed = target.motion === 'PTP' ? 30 : 150;
+    });
   } else if (input.classList.contains('target-speed')) {
     const value = Number(input.value);
     if (!input.value.trim() || !Number.isFinite(value) || value < 1 || value > (target.motion === 'PTP' ? 100 : 2000)) {
@@ -410,10 +566,8 @@ $('targets-body').addEventListener('change', event => {
       toast('Enter a speed of 1–100% for PTP, or 1–2000 mm/s for LIN.', true);
       return;
     }
-    target.speed = value;
+    pathEdit('Change location speed', () => { target.speed = value; });
   }
-  setLocationSelection(target.id);
-  changed();
 });
 
 $('apply-tcp').addEventListener('click', () => {
@@ -516,7 +670,23 @@ for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], 
   });
 }
 document.addEventListener('keydown', event => {
-  if ($('workspace').hidden || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if ($('workspace').hidden || document.querySelector('dialog[open]') || event.altKey || event.repeat) return;
+  const editingText = event.target.closest?.('input,select,textarea,[contenteditable=true]');
+  if (event.ctrlKey || event.metaKey) {
+    if (editingText) return;
+    const key = event.key.toLowerCase();
+    const commands = { z: event.shiftKey ? 'path-redo' : 'path-undo', y: 'path-redo', c: 'location-copy', x: 'location-cut', v: 'location-paste' };
+    if (key === 'a' && selection?.kind === 'location' && activePath.targets.length) {
+      event.preventDefault();
+      const ids = activePath.targets.map(target => target.id);
+      applyLocationSelection(ids, ids.at(-1), ids[0]);
+      renderRows(); renderOperations(); redrawPath();
+    } else if (commands[key] && !$(commands[key]).disabled && (['z','y'].includes(key) || selection?.kind === 'location' || event.target.closest?.('#path-editor,#operations-tree'))) {
+      event.preventDefault(); $(commands[key]).click();
+    }
+    return;
+  }
+  if (event.key === 'Delete' && !editingText && selection?.kind === 'location') { event.preventDefault(); deleteLocations(); return; }
   if (event.key === 'Escape') {
     if ($('selection-actions').matches(':popover-open')) return;
     clearSelection();
@@ -591,7 +761,7 @@ function renderOperations() {
       const currentBadge = current ? '<span class="op-current-badge" aria-hidden="true">Current</span>' : '';
       const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}<small>${path.targets.length}</small></button>`;
       const locations = current || browsing ? path.targets.map(target => {
-        const selected = current ? target.id === selectedId : target === browsingLocation;
+        const selected = current ? selectedIds.has(target.id) : target === browsingLocation;
         return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`;
       }).join('') : '';
       return `<li data-op-path-id="${escape(path.id)}">${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
@@ -652,27 +822,25 @@ $('clear-pick-reference').onclick = () => { clearPickReference(); persist(); };
 
 function clearSelection() {
   $('selection-actions').hidePopover();
-  if (selection?.kind === 'location') {
-    selectedId = null;
-    if (browsedOperation && isCurrentLocation(browsedOperation)) browsedOperation = null;
-    renderRows();
-    renderOperations();
-    redrawPath();
-  }
+  if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
+  resetLocationSelection();
   selection = null;
-  $('location-properties').hidden = true;
+  $('location-properties').hidden = $('location-batch-form').hidden = true;
   viewport?.select(null);
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = true;
   $('link-properties').hidden = true;
   $('selection-properties').textContent = 'No object selected.';
-  updateSelectionCommands();
+  renderRows();
+  renderOperations();
+  redrawPath();
   renderObjects();
 }
 
 function selectRobot(robot, link, pathId) {
-  $('location-properties').hidden = true;
+  $('location-properties').hidden = $('location-batch-form').hidden = true;
   if (selection?.kind === 'location') selection = null;
+  resetLocationSelection();
   const oldRobot = motion;
   const oldPath = activePath;
   if (motion !== robot) stop();
@@ -686,7 +854,6 @@ function selectRobot(robot, link, pathId) {
     renderLive();
   }
   if (oldRobot !== robot || oldPath !== activePath) {
-    selectedId = activePath.targets[0]?.id ?? null;
     compile();
   }
   const libraryRobot = robot !== project;
@@ -708,14 +875,17 @@ function selectRobot(robot, link, pathId) {
     $('library-robot-name').value = robot.name;
     placementFields.forEach((key, index) => { $(`library-robot-${key}`).value = robot.pose[index]; });
   }
+  renderRows();
+  renderOperations();
+  redrawPath();
   updateSelectionCommands();
   renderObjects();
 }
 
-function handleViewportPick(target) {
+function handleViewportPick(target, modifiers = {}) {
   if (!target) return clearSelection();
   if (target.kind === 'location') {
-    if (isCurrentLocation(target)) selectTarget(target.id);
+    if (isCurrentLocation(target)) selectTarget(target.id, true, modifiers);
     return;
   }
   if (target.kind === 'asset') selectObject(target.id, target.path);
@@ -740,9 +910,12 @@ function selectObject(id,path='') {
    expandedNodes.add(id+':'+parent);
   }
  }
- $('location-properties').hidden = true;
+ $('location-properties').hidden = $('location-batch-form').hidden = true;
+ resetLocationSelection();
+ if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
  selection={kind:'asset',id,path:path==='0'?'':path};
  viewport?.select(selection);
+ renderRows(); renderOperations(); redrawPath();
  updateSelectionCommands();
  renderObjects();
  const entry=viewport?.assets.get(id);const node=entry?.nodes.find(n=>n.path===path);
@@ -821,7 +994,7 @@ async function replaceStudy(candidate) {
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;
- activePath=project.paths[0]??emptyPath;selectedId=activePath.targets[0]?.id??null;
+ activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
  buildJog();await viewport?.setModel(definition(project), project.mechanismId);
@@ -854,7 +1027,7 @@ async function applyMechanism(model) {
  activePath = createRobotPath('Path 1', model.home);
  motion.paths = [activePath];
  activePaths.set(project.mechanismId, activePath.id);
- selectedId=null;
+ resetLocationSelection();resetPathHistory();
  $('tool-length').value = motion.toolLength;
  buildJog();await viewport?.setModel(model, project.mechanismId);changed();renderLive();renderObjects();viewport?.fit();
  selectRobot(project);
@@ -906,6 +1079,7 @@ async function updateLibraryRobot(instance, resource) {
   validateProject({ ...project, libraryRobots }, studies.store.resolveResource);
   await viewport?.addLibraryRobot(robot, resource);
   project.libraryRobots = libraryRobots;
+  resetPathHistory();
   selectRobot(robot);
   persist();
   toast(`${robot.name} now uses resource v${robot.resourceVersion}.`);
@@ -972,7 +1146,7 @@ $('operations-tree').onclick = event => {
   browsedOperation = row;
   const { robot, path, location } = resolveBrowsedOperation();
   if (robot === motion && path === activePath && location) {
-    selectTarget(location.id);
+    selectTarget(location.id, true, event);
   } else renderOperations();
   focusOperation(row);
 };
@@ -990,9 +1164,7 @@ $('operations-tree').oncontextmenu = event => {
   if (robot === motion && path === activePath) {
     const location = path.targets.find(target => target.id === row.locationId);
     if (!location) return;
-    selectTarget(location.id);
-    focusOperation(row);
-    showCommandMenu(location.name, [['Go to Location', () => goToLocation(location.id, row)]], event, anchor);
+    showLocationActions(location.id, event, anchor);
   } else showCommandMenu(path.name, [['Set Current Operation', activateBrowsedOperation]], event, anchor);
 };
 
@@ -1033,19 +1205,16 @@ function editPath(action) {
       $('path-error').hidden = false;
       return;
     }
-    if (action === 'create') {
-      const path = createRobotPath(value, motion.currentJoints);
-      motion.paths.push(path);
-      selectRobot(motion, undefined, path.id);
-      persist();
-    } else if (deleting) {
-      motion.paths = motion.paths.filter(path => path !== activePath);
-      selectRobot(motion);
-      persist();
-    } else {
-      activePath.name = value;
-      changed();
-    }
+    pathEdit(labels[action], () => {
+      if (action === 'create') {
+        const path = createRobotPath(value, motion.currentJoints);
+        motion.paths.push(path);
+        selectRobot(motion, undefined, path.id);
+      } else if (deleting) {
+        motion.paths = motion.paths.filter(path => path !== activePath);
+        selectRobot(motion);
+      } else activePath.name = value;
+    });
     dialog.close();
     showPaths();
     $('path-select').focus();
@@ -1081,14 +1250,26 @@ function setObjectVisibility(target, visible) {
   persist();
 }
 
+function showLocationActions(id, event, anchor) {
+  if (!selectedIds.has(id)) selectTarget(id);
+  const count = selectedIds.size;
+  const actions = [
+    ['Go to Location', 'go-to-location'], ['Copy', 'location-copy'], ['Cut', 'location-cut'],
+    ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
+    ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
+    ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
+    ['Offset selected locations', 'location-offset'],
+  ].filter(([, command]) => !$(command).disabled).map(([label, command]) => [label, () => $(command).click()]);
+  if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
+}
+
 function showSelectionActions(target, event) {
   const anchor = event.target.getBoundingClientRect();
   if (target.kind === 'location') {
     if (!isCurrentLocation(target)) return;
     const location = activePath.targets.find(item => item.id === target.id);
     if (!location) return;
-    selectTarget(location.id);
-    showCommandMenu(location.name, [['Go to Location', () => goToLocation(location.id, target)]], event, anchor);
+    showLocationActions(location.id, event, anchor);
     return;
   }
   handleViewportPick(target);
@@ -1195,12 +1376,13 @@ $('remove-library-robot').onclick=()=>{
  viewport?.removeLibraryRobot(motion.id);
  activePaths.delete(motion.id);
  project.libraryRobots = project.libraryRobots.filter(robot => robot !== motion);
+ resetPathHistory();
  const nextRobot = project.mechanismId ? project : project.libraryRobots[0];
  if (nextRobot) selectRobot(nextRobot);
  else {
    motion = project;
    activePath = emptyPath;
-   selectedId = null;
+   resetLocationSelection();
    buildJog();
    clearSelection();
    compile();
@@ -1268,7 +1450,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();}
+ if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
