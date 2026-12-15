@@ -8,6 +8,7 @@ import { StudySession } from '../src/study-session.js';
 import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from '../src/library.js';
 import { forward } from '../src/robot.js';
 import { exportKRL } from '../src/krl.js';
+import {editTreeLayout,folderOf,pruneTreeLayout} from '../src/tree-layout.js';
 
 // Exercise the production SQL with SQLite, rather than replacing the persistence
 // logic with a mock document store. D1 uses SQLite and atomic ordered batches.
@@ -587,4 +588,43 @@ test('geometry-constructed frame coordinates persist and remain robot-owned on d
  assert.equal(copy.paths[0].targets[0].toolId,'picked-tcp');
  assert.equal(copy.paths[0].targets[0].baseId,'picked-base');
  assert.equal((await request('/studies','POST',{document:copy})).status,201);
+});
+
+test('viewer folders and compound operations persist, validate and remap across Study duplication',async()=>{
+ const {request}=fixture(),resource=ROBOT_RESOURCES[0];
+ const a=createLibraryRobot(resource,[]),b=createLibraryRobot(resource,[a]);
+ const document=upgradeStudyPaths({...createBlankStudy('Assembly'),version:4,libraryRobots:[a,b]});
+ const [ra,rb]=document.libraryRobots;
+ let layout;
+ const edit=(tree,action,fields)=>{layout=editTreeLayout(layout,document,tree,action,fields);};
+ edit('objects','create',{id:'cell',name:'Cell A',folderId:null});
+ edit('objects','move',{ref:{kind:'robot',id:ra.id},folderId:'cell'});
+ edit('operations','create',{id:'assembly',name:'Assembly',folderId:null});
+ edit('operations','create',{id:'pick',name:'Pick',folderId:'assembly'});
+ const refA={kind:'path',robotId:ra.id,id:ra.paths[0].id},refB={kind:'path',robotId:rb.id,id:rb.paths[0].id};
+ edit('operations','move',{ref:refA,folderId:'pick'});edit('operations','move',{ref:refB,folderId:'assembly'});
+ document.treeLayout=layout;
+ const saved=await request('/studies','POST',{document});assert.equal(saved.status,201);
+ const endpoint='/studies/'+saved.body.study.id,opened=(await request(endpoint)).body.document;
+ assert.deepEqual(opened.treeLayout,layout);assert.deepEqual(opened.libraryRobots,document.libraryRobots);
+ opened.treeLayout=editTreeLayout(opened.treeLayout,opened,'operations','rename',{ref:{kind:'folder',id:'pick'},name:'Pick sequence'});
+ assert.equal((await request(endpoint,'PUT',{document:opened,baseRevision:1})).status,200);
+ const restored=(await request(endpoint)).body.document;assert.equal(restored.treeLayout.operations.folders[1].name,'Pick sequence');
+ const duplicate=duplicateStudy(restored,'Assembly Copy');
+ const [ca,cb]=duplicate.libraryRobots;
+ assert.notEqual(ca.id,ra.id);assert.notEqual(ca.paths[0].id,ra.paths[0].id);
+ assert.notEqual(duplicate.treeLayout.operations.folders[0].id,'assembly');
+ assert.equal(folderOf(duplicate.treeLayout.operations,{kind:'path',robotId:ca.id,id:ca.paths[0].id}),duplicate.treeLayout.operations.folders[1].id);
+ assert.equal(folderOf(duplicate.treeLayout.operations,{kind:'path',robotId:cb.id,id:cb.paths[0].id}),duplicate.treeLayout.operations.folders[0].id);
+ assert.equal(duplicate.treeLayout.operations.folders[1].parentId,duplicate.treeLayout.operations.folders[0].id);
+ assert.equal(folderOf(duplicate.treeLayout.objects,{kind:'robot',id:ca.id}),duplicate.treeLayout.objects.folders[0].id);
+ const bad=structuredClone(restored);bad.treeLayout.operations.folders[0].parentId='pick';
+ assert.equal((await request(endpoint,'PUT',{document:bad,baseRevision:2})).status,400);
+ const removed=structuredClone(restored);removed.libraryRobots.shift();
+ assert.equal((await request(endpoint,'PUT',{document:removed,baseRevision:2})).status,400);
+ removed.treeLayout=pruneTreeLayout(removed.treeLayout,removed);
+ assert.equal((await request(endpoint,'PUT',{document:removed,baseRevision:2})).status,200);
+ const after=(await request(endpoint)).body.document;
+ assert.equal(after.treeLayout.operations.members.length,1);assert.equal(after.treeLayout.objects.members.length,0);
+ assert.equal(after.treeLayout.operations.folders.length,2);
 });

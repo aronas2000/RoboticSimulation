@@ -155,7 +155,7 @@ export class TreeViewers{
   if(n.owner){
    const s=this.state.operations;if(s.multi.size)return s.multi.has(n.key);
    const active=this.getActive();
-   if(n.location&&n.owner.robotId===active.robotId&&n.owner.pathId===active.pathId)return active.locationIds.has(n.owner.locationId);
+   if(n.location&&n.owner.robotId===active.robotId&&n.owner.pathId===active.pathId)return active.locationIds.has(n.owner.locationId)&&this.state.operations.multi.size===0;
    const browsed=this.getBrowsed();
    return n.key===opKey(browsed)&&(!this.state.operations.selected||this.state.operations.selected===n.key);
   }

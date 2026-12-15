@@ -26,6 +26,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Graphic Viewer navigation and selection](GRAPHIC_VIEWER.md) adds a movable registry-backed toolbar, camera presets/projection, PS-style mouse profile, selection filters, scene multi-selection, tessellated Snap points and view-only display masks. Existing Study and collision geometry remain authoritative. Hosted visual and pointer interaction validation are outstanding.
 
+## PS-style UI/UX milestone 3
+
+[Object and Operation Viewers](TREE_VIEWERS.md) adds persistent nested object groups and compound operation containers, operation-centric navigation, path and object membership editing, inline renaming, visibility indicators, and location reordering. Group membership is separate from engineering ownership and execution. Hosted browser verification remains outstanding.
+
 ## Architecture
 
 | Area | Entry points |
@@ -36,6 +40,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Object and Operation Viewers | `src/tree-viewers.js`, `src/tree-layout.js`, `src/tree-viewers.css` |
 | Graphic Viewer interactions | `src/viewport.js`, `src/picking.js`, `src/viewer-interactions.js`, `src/viewer-workspace.js`, `src/graphic-viewer.css` |
 | Ribbon / command architecture | `src/command-catalog.js`, `src/command-workspace.js`, `src/command-workspace.css` |
 | Continuous collision and swept envelopes | `src/collision.js`, `src/mesh-bvh.js`, `src/swept-volume.js`, `src/continuous-collision.js`, `src/collision-worker.js` |

@@ -1766,7 +1766,7 @@ function browseTreeOperation(row,event={}){
  browsedOperation=row;
  const {robot,path,location}=resolveBrowsedOperation();
  if(robot===motion&&path===activePath&&location)selectTarget(location.id,true,event);
- else renderOperations();
+ else {treeViewers?.reveal('operations',JSON.stringify(['path',row.robotId,row.pathId]));renderOperations();}
  focusOperation(row);
 }
 function activateTreeOperation(row){browsedOperation=row;activateBrowsedOperation();}
