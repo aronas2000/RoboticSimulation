@@ -13,7 +13,7 @@ import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './li
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { timingParameters, validateTiming, progressTime } from './timing.js';
-import { cycleTimeReport, stepTime, selectedPlaybackRange, jointSeries, cycleTimeCSV } from './cycle-time.js';
+import { cycleTimeReport, stepTime, selectedPlaybackRange, jointSeries, cycleTimeCSV, samplePlayback } from './cycle-time.js';
 import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
 import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
@@ -183,7 +183,7 @@ function renderTransport() {
   $('playback-time').textContent=label;
   $('simulation-time').textContent=label;
   const target=activePath.targets.find(target=>target.id===activeTarget);
-  $('simulation-phase').textContent=(playing?'Playing':simulationPhase==='idle'?'Ready':'Paused')+
+  $('simulation-phase').textContent=(playing?'Playing':simulationPhase==='idle'?'Ready':elapsed>=(playbackRange?.end??duration)-1e-7?'Complete':'Paused')+
     (target?' · '+target.name+' · '+(simulationPhase==='dwell'?'Dwell':'Motion'):'')+
     (playbackRange?' · Selected location':' · Current operation');
   $('simulation-scope').textContent=playbackRange?'Selected location: '+fixed(playbackRange.end-playbackRange.start,2)+' s':'Current operation';
@@ -207,7 +207,7 @@ function stop() {
 function applySimulationTime(time,save=false){
   if(!program?.segments.length)return;
   elapsed=Math.max(0,Math.min(program.duration,time));
-  const state=sampleProgram(program,elapsed);
+  const state=samplePlayback(program,elapsed,playbackRange);
   activeTarget=state.targetId;
   simulationPhase=state.phase;
   playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
@@ -285,6 +285,8 @@ function renderJointGraphs(){
 }
 function updateSimulationCommands(){
   $('simulation-selected').disabled=!program?.segments.length||selectedIds.size!==1;
+  $('simulation-full').disabled=!program?.segments.length;
+  $('simulation-joint').disabled=!program?.segments.length;
   $('open-simulation').disabled=!activePath.id;
   const available=canMonitorCollision();
   $('simulation-pause-collision').disabled=!available;
@@ -1112,12 +1114,15 @@ $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
-  if (playing && program) {
+  if (playing && program && !document.hidden) {
     // A hidden browser tab pauses the visual clock instead of skipping the program.
     const delta = Math.min((now - lastFrame) / 1000, 0.1);
     const end=playbackRange?.end??program.duration;
     applySimulationTime(Math.min(end,elapsed+delta*Number($('playback-rate').value)));
-    if(elapsed>=end-1e-7){playing=false;persist();}
+    if(elapsed>=end-1e-7){
+      if($('simulation-pause-collision').checked)checkSimulationCollision();
+      playing=false;persist();
+    }
     renderTransport();
   }
   lastFrame = now;

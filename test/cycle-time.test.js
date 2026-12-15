@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createDemo,validateProject} from '../src/project.js';
 import {compileProgram,sampleProgram,traceProgram} from '../src/motion.js';
 import {axisDuration,progressTime} from '../src/timing.js';
-import {cycleTimeReport,playbackBoundaries,stepTime,selectedPlaybackRange,jointSeries,cycleTimeCSV} from '../src/cycle-time.js';
+import {cycleTimeReport,playbackBoundaries,stepTime,selectedPlaybackRange,jointSeries,cycleTimeCSV,samplePlayback} from '../src/cycle-time.js';
 import {exportKRL} from '../src/krl.js';
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+' != '+b);
@@ -59,4 +59,15 @@ test('legacy documents remain identical and invalid timing data are rejected',()
   const invalid=structuredClone(p);invalid.targets[0][field]=value;assert.throws(()=>validateProject(invalid));
  }
  assert.match(exportKRL(p).source,/Simulation ramp: 45\.000%/);
+});
+
+test('selected playback retains its own endpoint identity rather than the following segment',()=>{
+ const p=single();
+ p.targets.push({...p.targets[0],id:'second',name:'Second',joints:[30,...p.startJoints.slice(1)]});
+ const program=compileProgram(p),range=selectedPlaybackRange(program,'move');
+ assert.equal(sampleProgram(program,range.end).targetId,'second');
+ const end=samplePlayback(program,range.end,range);
+ assert.equal(end.targetId,'move');
+ assert.deepEqual(end.joints,p.targets[0].joints);
+ assert.ok(end.velocities.every(v=>v===0));
 });

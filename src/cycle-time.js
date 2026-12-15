@@ -1,4 +1,4 @@
-import {sampleSegment} from './motion.js';
+import {sampleSegment,sampleProgram} from './motion.js';
 
 export function cycleTimeReport(program,targets=[]){
  const names=new Map(targets.map(target=>[target.id,target.name]));
@@ -17,6 +17,13 @@ export function stepTime(program,time,direction){
 export function selectedPlaybackRange(program,id){
  const segment=program.segments.find(segment=>segment.targetId===id);
  return segment?{start:segment.start,end:segment.start+segment.duration}:null;
+}
+// Keep the selected segment's tool, target identity and endpoint at its exact
+// end boundary instead of reporting the next segment's start assignment.
+export function samplePlayback(program,time,range=null){
+ if(!range)return sampleProgram(program,time);
+ const segment=program.segments.find(item=>item.start===range.start&&item.start+item.duration===range.end);
+ return segment?sampleSegment(segment,Math.max(range.start,Math.min(range.end,time))):sampleProgram(program,time);
 }
 // Always sample every segment, including exact arrival and dwell boundaries.
 // Adaptive per-segment subdivisions keep plots bounded for long programs.
