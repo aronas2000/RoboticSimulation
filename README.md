@@ -79,3 +79,5 @@ An optional private fixture test can be run with `JT_TEST_FILE=/path/to/model.jt
 The [PS-style ribbon and command architecture](docs/RIBBON_COMMANDS.md) organizes existing engineering tools into task-focused tabs, searchable commands and customizable Quick Access. UI preferences are local, not Study data.
 
 See [Graphic Viewer navigation and selection](docs/GRAPHIC_VIEWER.md) for the PS-style mouse profile, view commands, picking behavior, multi-selection, and display mask limitations.
+
+See [Object and Operation Viewers](docs/TREE_VIEWERS.md) for persistent organizational hierarchies and their interaction/ownership contract.

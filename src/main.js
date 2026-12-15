@@ -4,6 +4,7 @@ import './theme.css';
 import './workspace.css';
 import './command-workspace.css';
 import './graphic-viewer.css';
+import './tree-viewers.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -33,6 +34,8 @@ import { CommandRegistry, mountCommandWorkspace } from './command-workspace.js';
 import { shortcutCommand } from './command-catalog.js';
 import { selectionKey,updateSceneSelection } from './viewer-interactions.js';
 import { ViewerWorkspace } from './viewer-workspace.js';
+import { TreeViewers } from './tree-viewers.js';
+import { emptyTreeLayout,pruneTreeLayout,folderOf,treeRefKey,reorderTreeLocations } from './tree-layout.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -63,7 +66,7 @@ function motionProject() {
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
 const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
-let selection = null,sceneSelections=[],viewerWorkspace;
+let selection = null,sceneSelections=[],viewerWorkspace,treeViewers;
 let frameDraft=null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
@@ -101,6 +104,7 @@ function toast(message, error = false) {
 }
 
 function persist() {
+  if(project.treeLayout)project.treeLayout=pruneTreeLayout(project.treeLayout,project);
   invalidateCollisionContext();
   studies?.markDirty();
 }
@@ -525,7 +529,8 @@ function applyLocationSelection(ids, primary, anchor = primary) {
     return;
   }
   browsedOperation = { ...locationOwner(), locationId: selectedId };
-  selection = { kind: 'location', id: selectedId, ...locationOwner() };sceneSelections=[];
+  treeViewers?.revealOperation(browsedOperation);
+  selection = { kind: 'location', id: selectedId, ...locationOwner() };sceneSelections=[];treeViewers?.clearObjectSelection();
   viewport?.select(null);
   for (const panel of ['asset-properties', 'library-robot-properties', 'link-properties']) $(panel).hidden = true;
   renderObjects();
@@ -922,7 +927,7 @@ function updateSelectionCommands() {
   updateCollisionCommands();
   updateSimulationCommands();
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selectedViewerTargets());
-  viewerWorkspace?.refresh();
+  viewerWorkspace?.refresh();treeViewers?.refresh();
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
   $('open-frame-builder').disabled=!JOINTS.length||!viewport;
 }
@@ -964,6 +969,7 @@ $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
   return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths), frames: structuredClone(motion.frames), olp: structuredClone(motion.olp), toolLength: motion.toolLength,
+    operationMembership:structuredClone(project.treeLayout?.operations.members.filter(m=>m.ref.robotId===robotId(motion))??[]),
     selectedIds: [...selectedIds], primary: selectedId, anchor: selectionAnchor };
 }
 
@@ -971,7 +977,7 @@ function pathEdit(label, mutate) {
   if (!activePath.id) return;
   stop();
   const before = pathSnapshot();
-  try { mutate(); }
+  try { mutate();if(project.treeLayout)project.treeLayout=pruneTreeLayout(project.treeLayout,project); }
   catch (error) { toast(error.message, true); return; }
   if (history.record(label, before, pathSnapshot())) changed();
   else { renderRows(); renderOperations(); redrawPath(); }
@@ -981,7 +987,14 @@ function restorePathSnapshot(state) {
   const robot = robotFor(state.robotId);
   if (!robot) throw Error('The original robot is no longer in this Study.');
   stop();
+  // Preserve current folder edits; only restore membership for resurrected paths.
+  const currentIds=new Set(robot.paths.map(p=>p.id));
   robot.paths = state.paths;
+  if(project.treeLayout){
+    project.treeLayout=pruneTreeLayout(project.treeLayout,project);
+    const data=project.treeLayout.operations,folders=new Set(data.folders.map(f=>f.id));
+    for(const member of state.operationMembership??[]){if(!currentIds.has(member.ref.id)&&folders.has(member.folderId)&&robot.paths.some(p=>p.id===member.ref.id)&&!data.members.some(m=>treeRefKey(m.ref)===treeRefKey(member.ref)))data.members.push(member);}
+  }
   robot.toolLength=state.toolLength;
   if(state.frames)robot.frames=state.frames;else delete robot.frames;
   if(state.olp)robot.olp=state.olp;else delete robot.olp;
@@ -1371,38 +1384,14 @@ function resolveBrowsedOperation() {
   return { robot, path, location };
 }
 
-function renderOperations() {
-  $('object-status').textContent = `${project.geometry.length} imported files · ${activePath.targets.length} locations`;
-  const { robot: browsingRobot, path: browsingPath, location: browsingLocation } = resolveBrowsedOperation();
-  const canActivate = Boolean(browsingPath) && (browsingRobot !== motion || browsingPath !== activePath);
-  $('set-current-operation').disabled = !canActivate;
-  const status = $('operation-browse-status');
-  status.hidden = !canActivate;
-  const label = canActivate ? `Browsing ${browsingRobot === project ? definition(project).name : browsingRobot.name} · ${browsingPath.name}` : '';
-  if (status.textContent !== label) status.textContent = label;
-
-  const root = `<div class="op-root">${icon('open')}<span>${escape(project.name)}</span></div>`;
-  const robots = studyRobots().map(robot => {
-    const id = escape(robotId(robot));
-    const name = escape(robot === project ? definition(project).name : robot.name);
-    const robotButton = `<button type="button" class="op-robot" data-op-robot aria-pressed="${robot === browsingRobot && !browsingPath}">${icon('robot')}<span>${name}</span></button>`;
-    const paths = robot.paths.map(path => {
-      const current = robot === motion && path === activePath;
-      const browsing = robot === browsingRobot && path === browsingPath;
-      const currentBadge = current ? '<span class="op-current-badge" aria-hidden="true">Current</span>' : '';
-      const result=verifiedPath(robot,path);
-      const pathBadge=result?verificationBadge(result.status,true):'';
-      const locationStates=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
-      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}${pathBadge}<small>${path.targets.length}</small></button>`;
-      const locations = current || browsing ? path.targets.map(target => {
-        const selected = current ? selectedIds.has(target.id) : target === browsingLocation;
-        return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span>${result?verificationBadge(locationStates.get(target.id),true):''}</button></li>`;
-      }).join('') : '';
-      return `<li data-op-path-id="${escape(path.id)}">${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
-    }).join('');
-    return `<li data-op-owner="${id}">${robotButton}<ul>${paths}</ul></li>`;
-  }).join('');
-  $('operations-tree').innerHTML = root + (robots ? `<ul>${robots}</ul>` : '<p class="empty-hint">Add a robot to create a path.</p>');
+function renderOperations(){
+ const {robot,path}=resolveBrowsedOperation();
+ const canActivate=Boolean(path)&&(robot!==motion||path!==activePath);
+ $('set-current-operation').disabled=!canActivate;
+ const status=$('operation-browse-status');
+ status.hidden=!canActivate;
+ status.textContent=canActivate?'Browsing '+robotDisplayName(robot)+' · '+path.name:'';
+ treeViewers?.renderOperations();
 }
 
 const linkName = link => link === 0 ? 'Base link' : `Link ${link}`;
@@ -1458,7 +1447,7 @@ function clearSelection() {
   $('selection-actions').hidePopover();
   if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
   resetLocationSelection();
-  selection = null;sceneSelections=[];
+  selection = null;sceneSelections=[];treeViewers?.clearObjectSelection();
   $('location-properties').hidden = $('location-batch-form').hidden = true;
   viewport?.select(null);
   $('asset-properties').hidden = true;
@@ -1494,6 +1483,8 @@ function selectRobot(robot, link, pathId) {
   const libraryRobot = robot !== project;
   const isLink = link !== undefined;
   selection = { kind: 'robot', id: libraryRobot ? robot.id : project.mechanismId, link };sceneSelections=[selection];
+  browsedOperation=activePath.id?{robotId:id,pathId:activePath.id}:null;
+  treeViewers?.revealOperation(browsedOperation);treeViewers?.revealObject(selection);
   if (isLink) expandedRobots.add(id);
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = !libraryRobot || isLink;
@@ -1544,7 +1535,7 @@ function selectSceneTargets(targets,modifiers={}){
  // current robot/path, and hide single-object mutation forms.
  stop();
  resetLocationSelection();sceneSelections=next;selection={kind:'multi'};
- for(const target of next)expandSceneTarget(target);
+ for(const target of next){expandSceneTarget(target);treeViewers?.revealObject(target);}
  for(const id of ['asset-properties','library-robot-properties','link-properties','location-properties','location-batch-form'])$(id).hidden=true;
  $('selection-properties').textContent=next.length+' objects selected';
  viewport?.selectMany(next);
@@ -1597,6 +1588,7 @@ function selectObject(id,path='') {
  resetLocationSelection();
  if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
  selection={kind:'asset',id,path:path==='0'?'':path};sceneSelections=[selection];
+ treeViewers?.revealObject(selection);
  viewport?.select(selection);
  renderRows(); renderOperations(); redrawPath();
  updateSelectionCommands();
@@ -1609,64 +1601,9 @@ function selectObject(id,path='') {
  ['x','y','z','a','b','c'].forEach((key,i)=>{$(`asset-${key}`).value=i<3?asset.position[i]:asset.rotation[i-3];});
  renderEquipmentProperties(asset);
 }
-function equipmentTreeMarkup(asset,filter,attached=false){
- let html='';
-  const entry=viewport?.assets.get(asset.id);const open=expandedFiles.has(asset.id)||filter;
-  html+=`<div class="object-file ${attached?'attached-equipment-file':''}"><div class="object-row ${isSceneSelected({kind:'asset',id:asset.id,path:''})?'active':''}" data-asset="${escape(asset.id)}"><button class="disclosure" data-expand-file>${open?'▾':'▸'}</button><input type="checkbox" data-visible${asset.visible?' checked':''} aria-label="Show ${escape(asset.name)}">${icon('cube')}<span class="node-label">${escape(asset.name)}</span><small>${asset.attachment?'Attached · ':''}${escape(asset.equipment?EQUIPMENT_CATEGORIES[asset.equipment.category]:(asset.format??'geometry').toUpperCase())}</small></div>`;
-  if(open&&entry) {
-   const descendants=new Set();
-   for(const n of entry.nodes)if(n.object.isMesh){let path=n.path;while(path){descendants.add(path);path=path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';}}
-   const nodes=entry.nodes.filter(n=>n.path!=='0'&&descendants.has(n.path)&&(n.object.name||n.mesh));
-   for(const node of nodes) {
-    if(filter&&!node.name.toLowerCase().includes(filter))continue;
-    const namedAncestors=nodes.filter(n=>node.path.startsWith(n.path+'/'));
-    if(!filter&&namedAncestors.some(n=>!expandedNodes.has(asset.id+':'+n.path)))continue;
-    const depth=namedAncestors.length+1;
-    html+=`<div class="object-row ${isSceneSelected({kind:'asset',id:asset.id,path:node.path})?'active':''}" style="padding-left:${Math.min(depth,8)*12+7}px" data-asset="${escape(asset.id)}" data-path="${node.path}"><button class="disclosure" data-expand-node>${node.children?(expandedNodes.has(asset.id+':'+node.path)?'▾':'▸'):'·'}</button><input type="checkbox" data-node-visible${!asset.hiddenNodes.includes(node.path)?' checked':''} aria-label="Show component ${escape(node.name)}">${icon('cube')}<span class="node-label">${escape(node.name)}</span></div>`;
-   }
-  }
-  html+='</div>';
- return html;
-}
-
-
-function renderObjects() {
- const filter=$('object-filter').value.trim().toLowerCase();
- const local = definition(project);
- let html = '';
- for (const robot of studyRobots()) {
-   const id = robotId(robot);
-   const library = robot !== project;
-   const model = library ? resourceFor(robot).model : local;
-   const name = escape(library ? robot.name : model.name);
-   const indicators = library ? `v${robot.resourceVersion}` : `${model.joints.length} DOF`;
-   const attachments=attachedEquipment(project,id);
-   const matchingAttachments=attachments.filter(asset=>!filter||asset.name.toLowerCase().includes(filter));
-   const hasLinks = library || model.visual === 'kuka-kr60-ha';
-   const links = hasLinks ? Array.from({ length: model.joints.length + 1 }, (_, link) => link) : [];
-   const matchingLinks = links.filter(link => filter && linkName(link).toLowerCase().includes(filter));
-   const matchesRobot = (library ? robot.name : model.name).toLowerCase().includes(filter);
-   if (!matchesRobot && !matchingLinks.length && !matchingAttachments.length) continue;
-   const componentSelected = isSceneSelected({kind:'robot',id});
-   const expanded = expandedRobots.has(id) || matchingLinks.length > 0 || Boolean(filter&&matchingAttachments.length);
-   html += `<div class="object-row library-robot-row ${componentSelected ? 'active' : ''}" data-scene-robot="${escape(id)}">
-     ${hasLinks || attachments.length ? `<button type="button" class="disclosure" data-expand-robot aria-expanded="${expanded}" aria-label="Links of ${name}">${expanded ? '▾' : '▸'}</button>` : ''}
-     ${library ? `<input type="checkbox" data-robot-visible aria-label="Show ${name}"${robot.visible ? ' checked' : ''}>` : ''}
-     <button type="button" class="robot-row" data-select-robot aria-pressed="${componentSelected}">${icon('robot')}<span class="node-label">${name}</span><small>${indicators}</small></button>
-   </div>`;
-   if (!expanded) continue;
-   for (const link of matchesRobot ? links : matchingLinks) {
-     const linkSelected = isSceneSelected({kind:'robot',id,link});
-     html += `<div class="object-row robot-link-row ${linkSelected ? 'active' : ''}" data-scene-robot="${escape(id)}" data-robot-link="${link}">
-       <button type="button" class="robot-row" aria-label="${linkName(link)} of ${name}" aria-pressed="${linkSelected}">${icon('cube')}<span class="node-label">${linkName(link)}</span></button>
-     </div>`;
-   }
-   for(const asset of matchesRobot?attachments:matchingAttachments)html+=equipmentTreeMarkup(asset,filter,true);
- }
- for(const asset of project.geometry??[])if(!asset.attachment)html+=equipmentTreeMarkup(asset,filter);
- if(!html)html+=filter?'<p class="empty-hint">No matching objects.</p>':'<p class="empty-hint">Import geometry or insert a robot from Global Libraries.</p>';
- $('object-tree').innerHTML=html;
- $('object-status').textContent=`${project.geometry?.length??0} imported files · ${project.geometry?.filter(asset=>asset.attachment).length??0} attached · ${activePath.targets.length} locations`;
+function renderObjects(){
+ treeViewers?.renderObjects();
+ $('object-status').textContent=project.geometry.length+' imported files · '+project.geometry.filter(a=>a.attachment).length+' attached · '+activePath.targets.length+' locations';
  $('open-equipment').disabled=!eligibleEquipment().length;
 }
 async function replaceStudy(candidate) {
@@ -1690,6 +1627,7 @@ async function replaceStudy(candidate) {
  cancelVerification();verificationCache.clear();verificationFailure=null;
  resetCollisionState();
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;sceneSelections=[];
+ treeViewers?.reset();
  activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
@@ -1807,7 +1745,7 @@ $('geometry-file').onchange=async event=>{
  }catch(error){toast(`Import failed: ${error.message}`,true);persist();renderObjects();}
  finally{$('import-progress').hidden=true;event.target.value='';}
 };
-$('object-filter').oninput=renderObjects;
+// Tree filters and keyboard navigation are bound by TreeViewers.
 for (const [id, field] of [['pick-level', 'pickLevel'], ['pick-intent', 'pickIntent']]) {
   $(id).onchange = event => {
     if (!viewport) return;
@@ -1815,60 +1753,39 @@ for (const [id, field] of [['pick-level', 'pickLevel'], ['pick-intent', 'pickInt
     viewport.clearPickPreview();viewerWorkspace?.refresh();
   };
 }
-function operationRow(button) {
-  if (!button) return null;
-  const robotId = button.closest('[data-op-owner]')?.dataset.opOwner;
-  if (!robotId) return null;
-  const pathId = button.closest('[data-op-path-id]')?.dataset.opPathId;
-  return { robotId, pathId, locationId: button.dataset.target };
+function focusOperation(owner){treeViewers?.focusOperation(owner);}
+function activateBrowsedOperation(){
+ const {robot,path,location}=resolveBrowsedOperation();
+ if(!robot||!path)return;
+ selectRobot(robot,undefined,path.id);showPaths();
+ if(location)selectTarget(location.id);
+ renderOperations();focusOperation(browsedOperation);
 }
-
-function focusOperation({ robotId, pathId, locationId }) {
-  const owner = $('operations-tree').querySelector(`[data-op-owner="${CSS.escape(robotId)}"]`);
-  const path = pathId === undefined ? null : owner?.querySelector(`[data-op-path-id="${CSS.escape(pathId)}"]`);
-  const button = locationId !== undefined ? path?.querySelector(`[data-target="${CSS.escape(locationId)}"]`)
-    : path ? path.querySelector('[data-op-path]') : owner?.querySelector('[data-op-robot]');
-  button?.focus();
+$('set-current-operation').onclick=activateBrowsedOperation;
+function browseTreeOperation(row,event={}){
+ browsedOperation=row;
+ const {robot,path,location}=resolveBrowsedOperation();
+ if(robot===motion&&path===activePath&&location)selectTarget(location.id,true,event);
+ else {treeViewers?.reveal('operations',JSON.stringify(['path',row.robotId,row.pathId]));renderOperations();}
+ focusOperation(row);
 }
-
-function activateBrowsedOperation() {
-  const { robot, path, location } = resolveBrowsedOperation();
-  if (!robot || !path) return;
-  selectRobot(robot, undefined, path.id);
-  showPaths();
-  if (location) selectTarget(location.id);
-  renderOperations();
-  focusOperation(browsedOperation);
+function activateTreeOperation(row){browsedOperation=row;activateBrowsedOperation();}
+function renameTreeOperation(row,name){
+ const robot=robotFor(row.robotId),path=robot?.paths.find(p=>p.id===row.pathId);
+ if(!path)throw Error('Operation no longer exists.');
+ const location=row.locationId?path.targets.find(t=>t.id===row.locationId):null;
+ if(row.locationId&&!location)throw Error('Location no longer exists.');
+ if(!name.trim()||name.length>64)throw Error('Enter a name containing 1–64 characters.');
+ if(!location&&robot.paths.some(p=>p!==path&&p.name.toLowerCase()===name.toLowerCase()))throw Error('Enter a unique path name for this robot.');
+ if(location){if(location.name===name)return;const wasActive=robot===motion&&path===activePath;if(!wasActive)throw Error('Set this operation current before editing its locations.');pathEdit('Rename location',()=>{location.name=name;});}
+ else if(robot===motion&&path===activePath)pathEdit('Rename path',()=>{path.name=name;});
+ else {stop();path.name=name;persist();renderOperations();}
 }
-
-$('set-current-operation').onclick = activateBrowsedOperation;
-$('operations-tree').onclick = event => {
-  const row = operationRow(event.target.closest('button'));
-  if (!row) return;
-  browsedOperation = row;
-  const { robot, path, location } = resolveBrowsedOperation();
-  if (robot === motion && path === activePath && location) {
-    selectTarget(location.id, true, event);
-  } else renderOperations();
-  focusOperation(row);
-};
-
-$('operations-tree').oncontextmenu = event => {
-  const row = operationRow(event.target.closest('button'));
-  if (row?.pathId === undefined) return;
-  event.preventDefault();
-  const anchor = event.target.getBoundingClientRect();
-  browsedOperation = row;
-  const { robot, path } = resolveBrowsedOperation();
-  renderOperations();
-  focusOperation(row);
-  if (!path) return;
-  if (robot === motion && path === activePath) {
-    const location = path.targets.find(target => target.id === row.locationId);
-    if (!location) return;
-    showLocationActions(location.id, event, anchor);
-  } else showCommandMenu(path.name, [['Set Current Operation', () => commandRegistry?.execute('set-current-operation')]], event, anchor);
-};
+function reorderOperationLocations(source,destination,before){
+ if(!isCurrentLocation(source)||!isCurrentLocation(destination))throw Error('Set the same operation current before reordering its locations.');
+ const ids=selectedIds.has(source.locationId)?[...selectedIds]:[source.locationId];
+ pathEdit('Reorder locations',()=>{activePath.targets=reorderTreeLocations(activePath.targets,ids,destination.locationId,before);});
+}
 
 function showPaths() {
   switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0);
@@ -1911,6 +1828,7 @@ function editPath(action) {
       if (action === 'create') {
         const path = createRobotPath(value, motion.currentJoints);
         motion.paths.push(path);
+        treeViewers?.assignNewPath({kind:'path',robotId:robotId(motion),id:path.id});
         selectRobot(motion, undefined, path.id);
       } else if (deleting) {
         motion.paths = motion.paths.filter(path => path !== activePath);
@@ -1938,11 +1856,13 @@ $('cancel-path').onclick = () => $('path-dialog').close();
 function setObjectVisibility(target, visible) {
   if (target.kind === 'robot') {
     const robot = robotFor(target.id);
+    if(!robot||robot===project||target.link!==undefined)return;
     robot.visible = visible;
     viewport?.updateLibraryRobot(robot, motion === robot);
     syncAttachedEquipment();
   } else {
     const asset = project.geometry.find(entry => entry.id === target.id);
+    if(!asset)return;
     if (target.path) {
       asset.hiddenNodes = asset.hiddenNodes.filter(path => path !== target.path);
       if (!visible) asset.hiddenNodes.push(target.path);
@@ -1950,14 +1870,14 @@ function setObjectVisibility(target, visible) {
     viewport?.placeAsset(asset.id);
   }
   updateSelectionCommands();
-  persist();
+  persist();renderObjects();
 }
 
 function showLocationActions(id, event, anchor) {
   if (!selectedIds.has(id)) selectTarget(id);
   const count = selectedIds.size;
   const actions = [
-    ['Go to Location', 'go-to-location'], ['Copy', 'location-copy'], ['Cut', 'location-cut'],
+    ['Go to Location', 'go-to-location'], ['Rename', 'operation-rename-tree'], ['Copy', 'location-copy'], ['Cut', 'location-cut'],
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
@@ -1980,6 +1900,7 @@ function showSelectionActions(target, event) {
   else if(target.reference){project.pickReference=target.reference;renderPickReference();persist();}
   const actions = [];
   if(sceneSelections.length>1){
+    if(!commandRegistry?.state('object-move-folder')?.disabled)actions.push(['Move to Object Group',()=>commandRegistry?.execute('object-move-folder')]);
     for(const [label,id] of [['Fit Selection','viewport-fit-selection'],['Blank Selected','viewer-blank'],['Display Selected','viewer-display'],['Display Only','viewer-display-only'],['Toggle Display','viewer-toggle-display'],['Clear Selection','viewer-clear-selection']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
     if(actions.length)showCommandMenu(sceneSelections.length+' objects selected',actions,event,anchor);return;
   }
@@ -2001,7 +1922,7 @@ function showSelectionActions(target, event) {
       renderObjects();
     }]);
   }
-  for(const [label,id] of [['Blank (view only)','viewer-blank'],['Display (view only)','viewer-display'],['Display Only','viewer-display-only']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
+  for(const [label,id] of [['Rename','object-rename'],['Move to Object Group','object-move-folder'],['Blank (view only)','viewer-blank'],['Display (view only)','viewer-display'],['Display Only','viewer-display-only']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
   if (actions.length) showCommandMenu($('selection-properties').textContent, actions, event, anchor);
 }
 
@@ -2023,47 +1944,6 @@ function showCommandMenu(title, actions, event, anchor) {
   $('selection-actions-buttons').firstElementChild.focus();
 }
 
-$('object-tree').oncontextmenu = event => {
-  const robot = event.target.closest('[data-scene-robot]');
-  const asset = event.target.closest('[data-asset]');
-  const target = robot ? { kind: 'robot', id: robot.dataset.sceneRobot, link: robot.hasAttribute('data-robot-link') ? Number(robot.dataset.robotLink) : undefined }
-    : asset ? { kind: 'asset', id: asset.dataset.asset, path: asset.dataset.path ?? '' }
-    : null;
-  if (!target) return;
-  event.preventDefault();
-  showSelectionActions(target, event);
-};
-
-$('object-tree').onclick=event=>{
- const robotRow = event.target.closest('[data-scene-robot]');
- if (robotRow) {
-   const id = robotRow.dataset.sceneRobot;
-   const robot = robotFor(id);
-   if (event.target.closest('[data-expand-robot]')) {
-     if (expandedRobots.has(id)) expandedRobots.delete(id);
-     else expandedRobots.add(id);
-     renderObjects();
-     $('object-tree').querySelector(`[data-scene-robot="${CSS.escape(id)}"] [data-expand-robot]`)?.focus();
-   } else if (event.target.matches('[data-robot-visible]')) {
-     setObjectVisibility({kind:'robot',id:robot.id},event.target.checked);
-   } else {
-     const link = robotRow.dataset.robotLink;
-     selectSceneTargets([{kind:'robot',id,link:link===undefined?undefined:Number(link)}],event);
-     const selector = link === undefined ? '[data-select-robot]' : 'button';
-     const linkFilter = link === undefined ? '' : `[data-robot-link="${link}"]`;
-     $('object-tree').querySelector(`[data-scene-robot="${CSS.escape(id)}"]${linkFilter} ${selector}`)?.focus();
-   }
-   return;
- }
- const row=event.target.closest('[data-asset]');if(!row)return;
- const asset=project.geometry.find(a=>a.id===row.dataset.asset);if(!asset)return;
- if(event.target.closest('[data-expand-file]')){expandedFiles.has(asset.id)?expandedFiles.delete(asset.id):expandedFiles.add(asset.id);renderObjects();}
- else if(event.target.closest('[data-expand-node]')){const key=asset.id+':'+row.dataset.path;expandedNodes.has(key)?expandedNodes.delete(key):expandedNodes.add(key);renderObjects();}
- else if(event.target.matches('[data-visible], [data-node-visible]')){
-  setObjectVisibility({kind:'asset',id:asset.id,path:row.dataset.path??''},event.target.checked);
- }
- else selectSceneTargets([{kind:'asset',id:asset.id,path:row.dataset.path??''}],event);
-};
 $('library-robot-form').onsubmit=event=>{
  event.preventDefault();
  if (motion === project) return;
@@ -2893,6 +2773,15 @@ commandRegistry=new CommandRegistry({
 });
 commandWorkspace=mountCommandWorkspace(commandRegistry);
 viewerWorkspace=new ViewerWorkspace({registry:commandRegistry,getViewport:()=>viewport,getSelection:selectedViewerTargets,onSelect:handleViewerBox,onClear:clearSelection,onChange:()=>{updateSelectionCommands();redrawPath();renderObjects();}});
+treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getViewport:()=>viewport,getRobots:studyRobots,robotId,modelFor,robotName:robotDisplayName,getActive:()=>({robotId:robotId(motion),pathId:activePath.id,locationIds:selectedIds}),getBrowsed:()=>browsedOperation,getObjectSelection:()=>sceneSelections,selectedObject:isSceneSelected,selectObjects:selectSceneTargets,clearScene:clearSelection,clearBrowse:()=>{browsedOperation=null;renderOperations();},browseOperation:browseTreeOperation,activateOperation:activateTreeOperation,renameOperation:renameTreeOperation,reorderLocations:reorderOperationLocations,visibility:setObjectVisibility,objectMenu:showSelectionActions,locationMenu:showLocationActions,showMenu:showCommandMenu,verification:verifiedPath,verificationBadge,categoryName:key=>EQUIPMENT_CATEGORIES[key]??'Equipment',persist,toast,onRenameObject:(target,name)=>{
+ if(target.kind==='robot'){const robot=robotFor(target.id);if(!robot||robot===project||target.link!==undefined)throw Error('Only library robot instances can be renamed.');robot.name=name;}
+ else {const asset=project.geometry.find(a=>a.id===target.id);if(!asset||target.path)throw Error('Only imported object roots can be renamed.');asset.name=name;}
+ if(sceneSelections.length===1&&isSceneSelected(target)){
+   if(target.kind==='asset')selectObject(target.id);else selectRobot(robotFor(target.id));
+ }
+ renderPickReference();renderRobotCenter();persist();renderOperations();renderObjects();
+}});
+renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
 // their state changes, including async worker results and save lifecycle.
 let commandRefreshQueued=false;
@@ -2905,4 +2794,4 @@ for(const control of commandRegistry.targets.values())commandObserver.observe(co
 for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
 for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
 document.addEventListener('change',queueCommandRefresh);
-await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();
+await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();
