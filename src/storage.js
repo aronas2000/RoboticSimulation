@@ -14,7 +14,13 @@ export class StudyStore {
   }
   return robotResource(id,version);
  };
- async libraryCatalog(){return (await (await this.request('/library')).json()).resources;}
+ async libraryCatalog(){return (await this.request('/library')).json();}
+ async saveLibraryCollection(name,{id,parentId}={}){
+  const response=await this.request('/library/collections',{
+   method:id?'PATCH':'POST',body:JSON.stringify({name,id,parentId}),
+  });
+  return (await response.json()).collection;
+ }
  async getResource(id,version){
   const key=libraryResourceKey(id,version);
   if(!isPrivateResourceId(id)||!isResourceVersion(version)||this.resources.has(key))return this.resolveResource(id,version);

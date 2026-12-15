@@ -156,6 +156,11 @@
   <div class="catalog-browser">
    <aside class="catalog-collections">
     <h3>Collections</h3>
+    <div id="library-collection-actions" aria-label="Collection actions" role="group">
+     <button type="button" id="new-library-collection" class="button">New collection</button>
+     <button type="button" id="new-library-subcollection" class="button">New sub-collection</button>
+     <button type="button" id="rename-library-collection" class="button">Rename</button>
+    </div>
     <div id="library-collections" role="group" aria-label="Collections"></div>
     <label id="library-archived-label"><input type="checkbox" id="library-archived"> Show archived</label>
    </aside>
@@ -186,8 +191,7 @@
   <fieldset id="library-publication">
    <h3 id="library-publish-title"></h3>
    <label class="study-field">Resource name<input id="library-name" maxlength="64" required></label>
-   <label class="study-field">Category<input id="library-category" maxlength="64" list="library-category-options" required></label>
-   <datalist id="library-category-options"></datalist>
+   <label class="study-field">Collection<select id="library-category" required></select></label>
    <p id="library-import-note" hidden></p>
    <label class="study-field">Description<input id="library-notes" maxlength="300"></label>
    <fieldset id="library-home-pose" class="library-joints"><legend>Home pose (degrees)</legend><div id="library-joints"></div></fieldset>
@@ -196,6 +200,15 @@
  </form>
  <p id="library-error" class="form-error" role="alert" hidden></p>
  <div class="dialog-actions" id="library-insert-actions"><button type="button" id="insert-library-robot" class="primary">Insert into Study</button></div>
+</dialog>
+<dialog id="library-collection-dialog" class="study-dialog" aria-labelledby="library-collection-title">
+ <form id="library-collection-form">
+  <div class="dialog-heading"><h2 id="library-collection-title"></h2></div>
+  <p id="library-collection-parent" hidden></p>
+  <label class="study-field">Collection name<input id="library-collection-name" maxlength="64" required autocomplete="off"></label>
+  <p id="library-collection-error" class="form-error" role="alert" hidden></p>
+  <div class="dialog-actions"><button type="button" id="cancel-library-collection">Cancel</button><button type="submit" class="primary" id="save-library-collection">Create</button></div>
+ </form>
 </dialog>
 <dialog id="delete-library-dialog" class="study-dialog" aria-labelledby="delete-library-title" aria-describedby="delete-library-note">
  <form method="dialog">

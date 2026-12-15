@@ -6,9 +6,12 @@ import { isPrivateResourceId, libraryResourceKey, ROBOT_RESOURCES } from './libr
 const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const robotThumbnail = '/images/kr60ha-hero.webp';
-const defaultCategories = ['Robots', 'Robot Equipment'];
+const defaultCollections = [
+  { id: 'legacy:robots', name: 'Robots', parentId: null },
+  { id: 'legacy:robot equipment', name: 'Robot Equipment', parentId: null },
+];
 const builtIn = ROBOT_RESOURCES.map(resource => ({
-  id: resource.id, version: resource.version, name: resource.model.name, category: 'Robots',
+  id: resource.id, version: resource.version, name: resource.model.name, collectionId: 'legacy:robots',
 }));
 
 export class LibraryDialog {
@@ -63,13 +66,13 @@ export class LibraryDialog {
         const resource = await this.store.publishResource({
           geometry,
           name: $('library-name').value,
-          category: $('library-category').value,
+          collectionId: $('library-category').value,
           description: $('library-notes').value,
           home: [...$('library-joints').querySelectorAll('input')].map(input => input.valueAsNumber),
         }, this.base);
         this.showForm(false);
         $('library-search').value = '';
-        this.category = resource.category;
+        this.category = resource.collectionId;
         await this.refresh(libraryResourceKey(resource.id, resource.version));
       });
     };
@@ -79,6 +82,9 @@ export class LibraryDialog {
       $('library-archived').checked = !row.archived;
       await this.refresh(this.selectedKey);
     });
+    $('new-library-collection').onclick = () => this.editCollection();
+    $('new-library-subcollection').onclick = () => this.editCollection({ parentId: this.category });
+    $('rename-library-collection').onclick = () => this.editCollection({ id: this.category });
     const confirm = $('delete-library-dialog');
     $('delete-library-resource').onclick = () => {
       const row = this.selected;
@@ -107,6 +113,9 @@ export class LibraryDialog {
     $('library-archived').checked = false;
     this.selectedKey = null;
     this.category = '';
+    this.collectionRows = defaultCollections;
+    this.catalogReady = false;
+    $('library-collection-actions').hidden = Boolean(target);
     this.collections.replaceChildren();
     this.list.replaceChildren();
     $('library-count').textContent = '';
@@ -144,7 +153,10 @@ export class LibraryDialog {
 
   async refresh(preferred) {
     try {
-      this.rows = [...builtIn, ...await this.store.libraryCatalog()];
+      const { resources, collections } = await this.store.libraryCatalog();
+      this.rows = [...builtIn, ...resources];
+      this.collectionRows = collections;
+      this.catalogReady = true;
     } catch (error) {
       this.showError(error);
     }
@@ -152,21 +164,95 @@ export class LibraryDialog {
     for (const row of this.rows) {
       this.latestVersions.set(row.id, Math.max(row.version, this.latestVersions.get(row.id) ?? 0));
     }
-    const categories = [...new Set([...defaultCategories, ...this.rows
-      .filter(row => this.latestVersions.get(row.id) === row.version && (!this.target || row.id === this.target.resourceId))
-      .map(row => row.category)])];
-    if (!categories.includes(this.category)) this.category = '';
-    this.collections.replaceChildren(...['', ...categories].map(category => {
+    this.renderCollections();
+    await this.renderList(preferred);
+  }
+
+  renderCollections() {
+    this.collectionIndex = new Map(this.collectionRows.map(row => [row.id, row]));
+    if (!this.collectionIndex.has(this.category)) this.category = '';
+    const children = new Map();
+    for (const row of [...this.collectionRows].sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!children.has(row.parentId)) children.set(row.parentId, []);
+      children.get(row.parentId).push(row);
+    }
+    this.collectionPaths = new Map();
+    const buttons = [];
+    const options = [];
+    const addButton = (id, label, depth, breadcrumb) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.dataset.category = category;
-      button.innerHTML = icon(category ? 'open' : 'cube');
-      button.append(category || 'All resources');
-      return button;
-    }));
+      button.dataset.category = id;
+      button.style.setProperty('--collection-depth', Math.min(depth, 5));
+      button.innerHTML = icon(id ? 'open' : 'cube');
+      button.title = breadcrumb;
+      button.append(label);
+      buttons.push(button);
+    };
+    addButton('', 'All resources', 0, 'All resources');
+    const pending = (children.get(null) ?? []).map(row => ({ row, depth: 0, parentPath: '' })).reverse();
+    while (pending.length) {
+      const { row, depth, parentPath } = pending.pop();
+      const path = parentPath ? `${parentPath} › ${row.name}` : row.name;
+      this.collectionPaths.set(row.id, path);
+      addButton(row.id, row.name, depth, path);
+      options.push(new Option(path, row.id));
+      for (const child of [...(children.get(row.id) ?? [])].reverse()) {
+        pending.push({ row: child, depth: depth + 1, parentPath: path });
+      }
+    }
+    this.collections.replaceChildren(...buttons);
     this.markPressed(this.collections, 'category', this.category);
-    $('library-category-options').replaceChildren(...categories.map(category => new Option(category)));
-    await this.renderList(preferred);
+    $('library-category').replaceChildren(...options);
+  }
+
+  editCollection({ id, parentId } = {}) {
+    const dialog = $('library-collection-dialog');
+    const form = $('library-collection-form');
+    const input = $('library-collection-name');
+    const error = $('library-collection-error');
+    const cancel = $('cancel-library-collection');
+    const submit = $('save-library-collection');
+    const parent = $('library-collection-parent');
+    $('library-collection-title').textContent = id ? 'Rename collection' : parentId ? 'New sub-collection' : 'New collection';
+    parent.hidden = !parentId;
+    parent.textContent = parentId ? this.collectionPaths.get(parentId) : '';
+    input.value = id ? this.collectionIndex.get(id).name : '';
+    error.hidden = true;
+    submit.textContent = id ? 'Rename' : 'Create';
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      cancel.disabled = submit.disabled = input.disabled = true;
+      error.hidden = true;
+      try {
+        const collection = await this.store.saveLibraryCollection(input.value, { id, parentId });
+        this.category = collection.id;
+        $('library-search').value = '';
+        dialog.close();
+        await this.run(() => this.refresh(this.selectedKey));
+        [...this.collections.children].find(button => button.dataset.category === this.category)?.focus();
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      } finally {
+        cancel.disabled = submit.disabled = input.disabled = false;
+        if (dialog.open) input.focus();
+      }
+    };
+    dialog.showModal();
+    input.focus();
+    input.select();
+  }
+
+  inCollection(id, collection) {
+    if (!collection) return true;
+    for (let row = this.collectionIndex.get(id); row; row = this.collectionIndex.get(row.parentId)) {
+      if (row.id === collection) return true;
+    }
+    return false;
   }
 
   renderList(preferred) {
@@ -174,11 +260,11 @@ export class LibraryDialog {
     const category = this.category;
     const showArchived = $('library-archived').checked;
     const rows = this.rows.filter(row =>
-      (showArchived || !row.archived) && (!category || row.category === category) &&
+      (showArchived || !row.archived) && this.inCollection(row.collectionId, category) &&
       (this.target
         ? row.id === this.target.resourceId && row.version > this.target.resourceVersion
         : this.latestVersions.get(row.id) === row.version) &&
-      `${row.name} ${row.category}`.toLowerCase().includes(query)
+      `${row.name} ${this.collectionPaths.get(row.collectionId) ?? ''}`.toLowerCase().includes(query)
     );
     this.visibleRows = new Map(rows.map(row => [libraryResourceKey(row.id, row.version), row]));
     this.list.replaceChildren(...[...this.visibleRows].map(([key, row]) => {
@@ -248,6 +334,8 @@ export class LibraryDialog {
     const owned = isPrivateResourceId(row?.id);
     const latest = owned && this.latestVersions.get(row.id) === row.version;
     $('library-catalog').disabled = Boolean(this.busy);
+    $('new-library-collection').disabled = !this.catalogReady;
+    $('new-library-subcollection').disabled = $('rename-library-collection').disabled = !this.catalogReady || !this.category;
     $('library-publication').disabled = Boolean(this.busy);
     $('close-library').disabled = Boolean(this.busy);
     $('insert-library-robot').disabled = this.busy || !resource || row.archived;
@@ -286,7 +374,7 @@ export class LibraryDialog {
     this.base = null;
     $('library-publish-title').textContent = 'Save JT to Global Libraries';
     $('library-name').value = file.name.replace(/\.jt$/i, '').slice(0, 64);
-    $('library-category').value = this.category || 'Robot Equipment';
+    $('library-category').value = this.category || 'legacy:robot equipment';
     $('library-notes').value = '';
     $('library-joints').replaceChildren();
     $('library-home-pose').hidden = true;
@@ -303,7 +391,7 @@ export class LibraryDialog {
       ? `Publish v${resource.version + 1}`
       : 'Save as Library Resource';
     $('library-name').value = resource.name ?? resource.model.name;
-    $('library-category').value = resource.category || 'Robots';
+    $('library-category').value = this.selected.collectionId;
     $('library-notes').value = resource.description || '';
     $('library-home-pose').hidden = Boolean(resource.geometry);
     $('library-import-note').hidden = true;

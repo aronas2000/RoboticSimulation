@@ -131,3 +131,12 @@
   #library-resource-list { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); padding: 6px; }
   #library-collections button { gap: 5px; padding-inline: 4px; }
 }
+
+#library-collection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+#library-collection-actions button { padding: 3px 5px; }
+#library-collections button { padding-inline-start: calc(6px + var(--collection-depth, 0) * 10px); }

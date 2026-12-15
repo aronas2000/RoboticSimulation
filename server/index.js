@@ -75,19 +75,89 @@ function libraryText(value,max,label,required=false){
  return text;
 }
 
-function libraryDefinition(body,id,version,source){
+const legacyCollections = `
+ SELECT 'legacy:' || lower(name) AS id, NULL AS parent_id, min(name) AS name
+ FROM (
+  SELECT 'Robots' AS name UNION ALL SELECT 'Robot Equipment'
+  UNION ALL
+  SELECT json_extract(definition_json,'$.category') FROM library_versions
+   WHERE owner_id=? AND json_extract(definition_json,'$.collectionId') IS NULL
+ )
+ WHERE name IS NOT NULL AND name<>'' GROUP BY lower(name)`;
+const legacyId = name => 'legacy:' + name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+
+async function listCollections(db, owner){
+ const {results}=await db.prepare(`WITH legacy AS (${legacyCollections})
+  SELECT id,parent_id AS parentId,name FROM library_collections WHERE owner_id=?
+  UNION ALL
+  SELECT id,parent_id,name FROM legacy WHERE NOT EXISTS (
+   SELECT 1 FROM library_collections c WHERE c.owner_id=? AND c.id=legacy.id
+  )`).bind(owner,owner,owner).all();
+ return results;
+}
+
+async function collectionApi(request,db,owner){
+ if(!['POST','PATCH'].includes(request.method))fail(405,'Unsupported collection command.');
+ const body=await readJSON(request);
+ const name=libraryText(body?.name,64,'Collection name',true);
+ // Give legacy folders a stable record before they acquire a new name or children.
+ await db.prepare(`INSERT OR IGNORE INTO library_collections(owner_id,id,parent_id,name)
+  SELECT ?,id,parent_id,name FROM (${legacyCollections})`).bind(owner,owner).run();
+ if(request.method==='POST'){
+  const parentId=body.parentId??null;
+  if(parentId!==null && (typeof parentId!=='string' ||
+    !await db.prepare('SELECT id FROM library_collections WHERE owner_id=? AND id=?').bind(owner,parentId).first())){
+   fail(404,'Parent collection not found.');
+  }
+  const collection=await db.prepare(`INSERT OR IGNORE INTO library_collections(owner_id,id,parent_id,name)
+   VALUES(?,?,?,?) RETURNING id,parent_id AS parentId,name`).bind(owner,crypto.randomUUID(),parentId,name).first();
+  if(!collection)fail(409,'A collection with that name already exists at this level.');
+  return json({collection},201);
+ }
+ if(typeof body.id!=='string')fail(404,'Collection not found.');
+ const current=await db.prepare('SELECT id FROM library_collections WHERE owner_id=? AND id=?').bind(owner,body.id).first();
+ if(!current)fail(404,'Collection not found.');
+ const collection=await db.prepare(`UPDATE library_collections AS target SET name=?
+  WHERE owner_id=? AND id=? AND NOT EXISTS (
+   SELECT 1 FROM library_collections sibling WHERE sibling.owner_id=target.owner_id
+    AND sibling.parent_id IS target.parent_id AND sibling.id<>target.id AND sibling.name=? COLLATE NOCASE
+  ) RETURNING id,parent_id AS parentId,name`).bind(name,owner,body.id,name).first();
+ if(!collection)fail(409,'A collection with that name already exists at this level.');
+ return json({collection});
+}
+
+async function publicationCollection(db,owner,body){
+ const collections=await listCollections(db,owner);
+ if(body?.collectionId!==undefined){
+  const collection=collections.find(row=>row.id===body.collectionId);
+  if(!collection)fail(404,'Collection not found.');
+  return collection;
+ }
+ const name=libraryText(body?.category,64,'Collection')||'Robots';
+ const id=legacyId(name);
+ const find=rows=>rows.find(row=>row.id===id)??rows.find(row=>row.parentId===null&&legacyId(row.name)===id);
+ const existing=find(collections);
+ if(existing)return existing;
+ await db.prepare('INSERT OR IGNORE INTO library_collections(owner_id,id,parent_id,name) VALUES(?,?,NULL,?)')
+  .bind(owner,id,name).run();
+ const created=find(await listCollections(db,owner));
+ if(!created)fail(409,'Collection changed. Refresh and try again.');
+ return created;
+}
+
+function libraryDefinition(body,id,version,source,collection){
  const name=libraryText(body.name,64,'Resource name',true);
- const category=libraryText(body.category,64,'Folder')||'Robots';
+ const {id:collectionId,name:category}=collection;
  const description=libraryText(body.description,300,'Description');
  if(source.geometry)return {
-  id,version,name,category,description,geometry:source.geometry,
+  id,version,name,category,collectionId,description,geometry:source.geometry,
   ...(source.thumbnail?{thumbnail:source.thumbnail}:{}),
  };
  let home;
  try{home=validateJoints(body.home??source.model.home,source.model);}
  catch{fail(400,'The home pose must be within the joint limits.');}
  return {
-  id,version,category,description,source:source.source??{id:source.id,version:source.version},
+  id,version,category,collectionId,description,source:source.source??{id:source.id,version:source.version},
   model:{...source.model,name,home},meshDirectory:source.meshDirectory,
   components:source.components??['base_link',...source.model.joints.map((_,index)=>`link_${index+1}`)],
   frames:source.frames??['base','flange'],
@@ -95,15 +165,19 @@ function libraryDefinition(body,id,version,source){
 }
 
 async function libraryApi(request,db,owner,path){
+ if(path==='/api/library/collections')return collectionApi(request,db,owner);
  if(path==='/api/library'&&request.method==='GET'){
   const {results}=await db.prepare(`SELECT v.resource_id AS id,v.version,
    COALESCE(json_extract(v.definition_json,'$.name'),json_extract(v.definition_json,'$.model.name')) AS name,
    json_extract(v.definition_json,'$.category') AS category,
+   json_extract(v.definition_json,'$.collectionId') AS collectionId,
    r.archived,v.published_at,json_extract(v.definition_json,'$.geometry.format') AS format,
    json_extract(v.definition_json,'$.thumbnail') AS thumbnail
    FROM library_versions v JOIN library_resources r ON r.owner_id=v.owner_id AND r.id=v.resource_id
    WHERE v.owner_id=? AND r.deleted_at IS NULL ORDER BY lower(category),lower(name),v.resource_id,v.version DESC`).bind(owner).all();
-  return json({resources:results.map(row=>({...row,archived:Boolean(row.archived)}))});
+  return json({collections:await listCollections(db,owner),resources:results.map(row=>({
+   ...row,collectionId:row.collectionId??legacyId(row.category??'Robots'),archived:Boolean(row.archived),
+  }))});
  }
  if(path==='/api/library'&&request.method==='POST'){
   const body=await readJSON(request);
@@ -118,7 +192,7 @@ async function libraryApi(request,db,owner,path){
    if(!asset)fail(400,'Upload the JT display geometry before saving the resource.');
    source={geometry:{assetRef,format:'jt',units:'mm',upAxis:'Z',metadata,triangles},thumbnail};
   }
-  const resource=libraryDefinition(body??{},id,1,source);
+  const resource=libraryDefinition(body??{},id,1,source,await publicationCollection(db,owner,body));
   await db.batch([
    db.prepare('INSERT INTO library_resources(owner_id,id) VALUES(?,?)').bind(owner,id),
    db.prepare('INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at) VALUES(?,?,?,?,?)')
@@ -156,7 +230,7 @@ async function libraryApi(request,db,owner,path){
  if(action==='versions'&&request.method==='POST'){
   const body=await readJSON(request);
   if(current.archived||body?.baseVersion!==current.version)fail(409,'The library resource changed. Refresh the catalog and try again.');
-  const resource=libraryDefinition(body,id,current.version+1,JSON.parse(current.definition_json));
+  const resource=libraryDefinition(body,id,current.version+1,JSON.parse(current.definition_json),await publicationCollection(db,owner,body));
   const result=await db.prepare(`INSERT INTO library_versions(owner_id,resource_id,version,definition_json,published_at)
    SELECT owner_id,id,?,?,? FROM library_resources WHERE owner_id=? AND id=? AND archived=0 AND deleted_at IS NULL
    AND (SELECT MAX(version) FROM library_versions WHERE owner_id=? AND resource_id=?)=?`)
