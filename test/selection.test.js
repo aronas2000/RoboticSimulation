@@ -173,3 +173,16 @@ test('A local robot’s moving mesh can anchor a hit even at Component level', (
   mount.position.set(1, 2, 3);
   assert.deepEqual(viewport.pickWorldPoint(reference).toArray(), [1, 2, 3.5]);
 });
+
+test('location markers identify their owning robot and path and honor visibility', () => {
+  const viewport = selectionScene();
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(0.1));
+  const location = { kind: 'location', id: 'approach', robotId: 'right', pathId: 'load' };
+  marker.userData.location = location;
+  viewport.markers.add(marker);
+  const pointer = { clientX: 400, clientY: 300 };
+  assert.deepEqual(viewport.pickAt(pointer, true), location);
+  assert.equal(viewport.pickAt(pointer), null);
+  viewport.markers.visible = false;
+  assert.equal(viewport.pickAt(pointer, true), null);
+});

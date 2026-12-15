@@ -120,17 +120,72 @@ function stop() {
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedId, activeModel());
+  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedId, activeModel(), locationOwner());
 }
 
 function selectedTarget() { return activePath.targets.find(target => target.id === selectedId); }
 
-function selectTarget(id) {
+function locationOwner() { return { robotId: robotId(motion), pathId: activePath.id }; }
+
+function isCurrentLocation(owner) {
+  return owner.robotId === robotId(motion) && owner.pathId === activePath.id;
+}
+
+function renderLocationProperties() {
+  if (selection?.kind !== 'location') return;
+  const target = selectedTarget();
+  $('location-properties').hidden = !target;
+  if (!target) {
+    $('selection-properties').textContent = 'No location selected.';
+    return;
+  }
+  $('selection-properties').textContent = target.name;
+  $('location-robot').textContent = robotName();
+  $('location-operation').textContent = activePath.name;
+  $('location-motion').textContent = target.motion;
+  $('location-speed').textContent = target.motion === 'PTP' ? `${target.speed}%` : `${target.speed} mm/s`;
+}
+
+function setLocationSelection(id) {
+  if (!activePath.targets.some(target => target.id === id)) return false;
   selectedId = id;
-  browsedOperation = { robotId: robotId(motion), pathId: activePath.id, locationId: id };
-  renderRows();
+  browsedOperation = { ...locationOwner(), locationId: id };
+  selection = { kind: 'location', id, ...locationOwner() };
+  viewport?.select(null);
+  for (const panel of ['asset-properties', 'library-robot-properties', 'link-properties']) $(panel).hidden = true;
+  renderObjects();
+  return true;
+}
+
+function selectTarget(id, reveal = true) {
+  if (!setLocationSelection(id)) return;
+  for (const row of $('targets-body').rows) {
+    const selected = row.dataset.id === id;
+    row.classList.toggle('selected', selected);
+    row.querySelector('[data-select-location]').setAttribute('aria-pressed', String(selected));
+  }
+  renderLocationProperties();
+  updateSelectionCommands();
   renderOperations();
   redrawPath();
+  if (reveal) {
+    showPaths();
+    $('targets-body').querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function goToLocation(id, owner = locationOwner()) {
+  if (!isCurrentLocation(owner)) return;
+  const target = activePath.targets.find(target => target.id === id);
+  if (!target) return;
+  stop();
+  elapsed = 0;
+  activeTarget = null;
+  setJoints(target.joints);
+  renderTransport();
+  for (const row of $('targets-body').rows) row.classList.remove('current');
+  selectTarget(id);
+  toast(`Moved ${robotName()} to “${target.name}”.`);
 }
 
 function renderRows() {
@@ -143,17 +198,18 @@ function renderRows() {
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
     return `<tr data-id="${escape(target.id)}" class="${target.id === selectedId ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
-      <td class="target-index">${String(i + 1).padStart(2, '0')}</td>
+      <td class="target-index"><button type="button" class="location-index" data-select-location aria-label="Select ${escape(target.name)}" aria-pressed="${target.id === selectedId}">${String(i + 1).padStart(2, '0')}</button></td>
       <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
       <td><select class="motion-select ${target.motion === 'LIN' ? 'lin' : ''}" aria-label="Target ${i + 1} motion"><option${target.motion === 'PTP' ? ' selected' : ''}>PTP</option><option${target.motion === 'LIN' ? ' selected' : ''}>LIN</option></select></td>
       <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
-      <td><button class="target-go" aria-label="Go to ${escape(target.name)}">Go ${icon('arrow')}</button></td></tr>`;
+      <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
   const index = activePath.targets.findIndex(target => target.id === selectedId);
   $('target-up').disabled = index <= 0;
   $('target-down').disabled = index < 0 || index === activePath.targets.length - 1;
   $('delete-target').disabled = index < 0;
+  renderLocationProperties();
   updateSelectionCommands();
 }
 
@@ -238,7 +294,9 @@ function renderRobotCenter() {
 }
 
 function updateSelectionCommands() {
-  const selectedRobot = selection?.kind === 'robot' && robotFor(selection.id) === motion;
+  const selectedRobot = (selection?.kind === 'robot' && robotFor(selection.id) === motion)
+    || (selection?.kind === 'location' && isCurrentLocation(selection));
+  $('go-to-location').disabled = !selectedTarget();
   const robotCommandUnavailable = !activePath.id || !selectedRobot;
   $('teach-target').disabled = robotCommandUnavailable || !canTeach();
   $('editor-teach-location').disabled = $('teach-target').disabled;
@@ -291,7 +349,7 @@ $('teach-target').addEventListener('click', () => {
   stop();
   const target = { id: crypto.randomUUID(), name: `Target ${String(activePath.targets.length + 1).padStart(2, '0')}`, joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
   activePath.targets.push(target);
-  selectedId = target.id;
+  setLocationSelection(target.id);
   changed();
   switchTab(['targets-tab', 'code-tab'], ['targets-panel', 'code-panel'], 0);
   $('targets-body').lastElementChild?.scrollIntoView({ block: 'nearest' });
@@ -309,6 +367,13 @@ $('delete-target').addEventListener('click', () => {
   if (index < 0) return;
   activePath.targets.splice(index, 1);
   selectedId = activePath.targets[Math.min(index, activePath.targets.length - 1)]?.id ?? null;
+  if (selection?.kind === 'location') {
+    if (selectedId) setLocationSelection(selectedId);
+    else {
+      browsedOperation = null;
+      clearSelection();
+    }
+  }
   changed();
 });
 for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
@@ -323,14 +388,10 @@ for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
 $('targets-body').addEventListener('click', event => {
   const row = event.target.closest('tr');
   if (!row) return;
-  if (event.target.closest('.target-go')) {
-    stop();
-    selectedId = row.dataset.id;
-    setJoints(selectedTarget().joints);
-    renderRows();
-    redrawPath();
-  } else if (!event.target.closest('input,select')) selectTarget(row.dataset.id);
+  if (event.target.closest('.target-go')) goToLocation(row.dataset.id);
+  else selectTarget(row.dataset.id, !event.target.closest('input,select'));
 });
+$('go-to-location').onclick = () => goToLocation(selectedId);
 $('targets-body').addEventListener('change', event => {
   const row = event.target.closest('tr');
   const target = activePath.targets.find(t => t.id === row?.dataset.id);
@@ -351,7 +412,7 @@ $('targets-body').addEventListener('change', event => {
     }
     target.speed = value;
   }
-  selectedId = target.id;
+  setLocationSelection(target.id);
   changed();
 });
 
@@ -530,7 +591,7 @@ function renderOperations() {
       const currentBadge = current ? '<span class="op-current-badge" aria-hidden="true">Current</span>' : '';
       const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}<small>${path.targets.length}</small></button>`;
       const locations = current || browsing ? path.targets.map(target => {
-        const selected = browsing ? target === browsingLocation : current && target.id === selectedId;
+        const selected = current ? target.id === selectedId : target === browsingLocation;
         return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`;
       }).join('') : '';
       return `<li data-op-path-id="${escape(path.id)}">${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
@@ -591,7 +652,15 @@ $('clear-pick-reference').onclick = () => { clearPickReference(); persist(); };
 
 function clearSelection() {
   $('selection-actions').hidePopover();
+  if (selection?.kind === 'location') {
+    selectedId = null;
+    if (browsedOperation && isCurrentLocation(browsedOperation)) browsedOperation = null;
+    renderRows();
+    renderOperations();
+    redrawPath();
+  }
   selection = null;
+  $('location-properties').hidden = true;
   viewport?.select(null);
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = true;
@@ -602,6 +671,8 @@ function clearSelection() {
 }
 
 function selectRobot(robot, link, pathId) {
+  $('location-properties').hidden = true;
+  if (selection?.kind === 'location') selection = null;
   const oldRobot = motion;
   const oldPath = activePath;
   if (motion !== robot) stop();
@@ -643,7 +714,10 @@ function selectRobot(robot, link, pathId) {
 
 function handleViewportPick(target) {
   if (!target) return clearSelection();
-  if (target.kind === 'location') return selectTarget(target.id);
+  if (target.kind === 'location') {
+    if (isCurrentLocation(target)) selectTarget(target.id);
+    return;
+  }
   if (target.kind === 'asset') selectObject(target.id, target.path);
   else {
     const robot = robotFor(target.id);
@@ -666,6 +740,7 @@ function selectObject(id,path='') {
    expandedNodes.add(id+':'+parent);
   }
  }
+ $('location-properties').hidden = true;
  selection={kind:'asset',id,path:path==='0'?'':path};
  viewport?.select(selection);
  updateSelectionCommands();
@@ -745,7 +820,7 @@ async function replaceStudy(candidate) {
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
- project=candidate;motion=project;activePaths.clear();browsedOperation=null;
+ project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;
  activePath=project.paths[0]??emptyPath;selectedId=activePath.targets[0]?.id??null;
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
@@ -897,9 +972,7 @@ $('operations-tree').onclick = event => {
   browsedOperation = row;
   const { robot, path, location } = resolveBrowsedOperation();
   if (robot === motion && path === activePath && location) {
-    showPaths();
     selectTarget(location.id);
-    $('targets-body').querySelector(`[data-id="${CSS.escape(location.id)}"]`)?.scrollIntoView({ block: 'nearest' });
   } else renderOperations();
   focusOperation(row);
 };
@@ -913,8 +986,14 @@ $('operations-tree').oncontextmenu = event => {
   const { robot, path } = resolveBrowsedOperation();
   renderOperations();
   focusOperation(row);
-  if (!path || (robot === motion && path === activePath)) return;
-  showCommandMenu(path.name, [['Set Current Operation', activateBrowsedOperation]], event, anchor);
+  if (!path) return;
+  if (robot === motion && path === activePath) {
+    const location = path.targets.find(target => target.id === row.locationId);
+    if (!location) return;
+    selectTarget(location.id);
+    focusOperation(row);
+    showCommandMenu(location.name, [['Go to Location', () => goToLocation(location.id, row)]], event, anchor);
+  } else showCommandMenu(path.name, [['Set Current Operation', activateBrowsedOperation]], event, anchor);
 };
 
 function showPaths() {
@@ -1003,8 +1082,15 @@ function setObjectVisibility(target, visible) {
 }
 
 function showSelectionActions(target, event) {
-  if (target.kind === 'location') return;
   const anchor = event.target.getBoundingClientRect();
+  if (target.kind === 'location') {
+    if (!isCurrentLocation(target)) return;
+    const location = activePath.targets.find(item => item.id === target.id);
+    if (!location) return;
+    selectTarget(location.id);
+    showCommandMenu(location.name, [['Go to Location', () => goToLocation(location.id, target)]], event, anchor);
+    return;
+  }
   handleViewportPick(target);
   const actions = [];
   if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
@@ -1141,7 +1227,7 @@ bindRibbonTabs();
 
 function openRobotCenter() {
   if (!JOINTS.length) return;
-  if (selection?.kind !== 'robot') selectRobot(motion);
+  if (selection?.kind !== 'robot' && selection?.kind !== 'location') selectRobot(motion);
   $('robot-center').hidden = false;
   fitRobotCenter();
 }

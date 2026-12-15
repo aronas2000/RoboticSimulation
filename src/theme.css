@@ -241,19 +241,19 @@ dialog p, .study-field, dialog label { color: var(--muted); }
 .selection-actions button:hover, .robot-center-list button:hover { background: var(--hover); }
 
 .robot-link-row { padding-inline-start: 35px; }
-#link-properties {
+:is(#link-properties, #location-properties) {
   margin: 0;
   padding: 0 8px 6px;
   font-size: 12px;
 }
-#link-properties div {
+:is(#link-properties, #location-properties) div {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
   gap: 5px;
   padding: 3px 0;
 }
-#link-properties dt { color: var(--muted); }
-#link-properties dd { margin: 0; overflow-wrap: anywhere; }
+:is(#link-properties, #location-properties) dt { color: var(--muted); }
+:is(#link-properties, #location-properties) dd { margin: 0; overflow-wrap: anywhere; }
 
 #operations-tree ul {
   margin: 0;
@@ -328,3 +328,12 @@ dialog p, .study-field, dialog label { color: var(--muted); }
   color: var(--cyan);
   font-size: 12px;
 }
+
+.location-index {
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+.location-index:hover, .location-index[aria-pressed="true"] { color: var(--cyan); }

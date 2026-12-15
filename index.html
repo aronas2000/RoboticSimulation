@@ -93,6 +93,12 @@
  <div class="pick-reference-heading"><strong>Picked reference</strong><button id="clear-pick-reference" type="button" class="button" aria-label="Clear picked reference">Clear</button></div>
  <p id="pick-reference-feature"></p><p id="pick-reference-world"></p>
 </div>
+<dl id="location-properties" hidden>
+ <div><dt>Robot</dt><dd id="location-robot"></dd></div>
+ <div><dt>Operation</dt><dd id="location-operation"></dd></div>
+ <div><dt>Motion</dt><dd id="location-motion"></dd></div>
+ <div><dt>Speed</dt><dd id="location-speed"></dd></div>
+</dl>
 <dl id="link-properties" hidden>
  <div><dt>Robot</dt><dd id="link-owner"></dd></div>
  <div><dt>Joint</dt><dd id="link-joint"></dd></div>
@@ -125,7 +131,7 @@
  <button type="button" class="button" id="rename-path">Rename</button>
  <button type="button" class="button" id="delete-path">Delete Path</button>
  <button type="button" class="button" id="editor-teach-location">Teach</button>
-</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button></div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>TCP X / Y / Z · mm</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div></section>
+</div><div class="path-toolbar"><button id="reset-playback" aria-label="Reset playback"><svg class="icon"><use href="#i-reset"/></svg></button><button id="play" aria-label="Play simulation"><svg class="icon"><use href="#i-play"/></svg></button><span id="playback-time"></span><input id="timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation timeline"><select id="playback-rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span class="toolbar-divider"></span><button id="go-to-location" type="button" disabled>Go to Location</button><button id="target-up" aria-label="Move target up">↑</button><button id="target-down" aria-label="Move target down">↓</button><button id="delete-target" aria-label="Delete selected target"><svg class="icon"><use href="#i-trash"/></svg></button><button id="targets-tab" class="active">Paths &amp; Locations</button><button id="code-tab">Robot program</button></div><div id="targets-panel" class="target-table-wrap"><table class="target-table"><thead><tr><th>#</th><th>Paths &amp; Locations</th><th>Motion</th><th>Speed</th><th>TCP X / Y / Z · mm</th><th>Jump</th></tr></thead><tbody id="targets-body"></tbody></table><div id="empty-targets" class="empty-hint" hidden>Jog the device and choose Teach location.</div></div><div id="code-panel" class="code-panel" hidden><pre id="krl-preview"></pre></div></section>
 </main>
 <footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span>WORLD · mm / degrees</span></footer>
 </div>
