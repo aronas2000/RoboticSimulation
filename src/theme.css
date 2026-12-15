@@ -51,19 +51,6 @@ body:has(#app.show-welcome) {
 }
 .title-bar .taelox-mark { width: 25px; }
 .taelox-wordmark { display: inline-flex; align-items: center; gap: 7px; }
-.home-brand strong { font-weight: 700; }
-
-.home-hero {
-  border-radius: 5px;
-  background: radial-gradient(ellipse at 78% 63%, #16303b 0%, transparent 50%),
-    linear-gradient(115deg, var(--graphite), var(--slate) 68%);
-}
-.home-hero-visual {
-  background-image: linear-gradient(#6b879823 1px, transparent 1px),
-    linear-gradient(90deg, #6b879823 1px, transparent 1px);
-}
-.home-hero-visual::before { background: linear-gradient(90deg, var(--graphite), transparent 43%); }
-.home-hero-visual figcaption { font-family: var(--mono); }
 #welcome-page .study-catalog { background: var(--slate); }
 #welcome-page .study-list-table th { background: var(--graphite); }
 
@@ -172,8 +159,3 @@ dialog p, .study-field, dialog label { color: var(--muted); }
 }
 .toast { background: var(--graphite); color: var(--aluminum); border: 1px solid var(--border); }
 .toast.error, #webgl-error { background: #402623; border-color: #956054; color: var(--danger); }
-
-@media (max-width: 530px) {
-  .home-brand .taelox-mark { width: 32px; }
-  .home-hero-visual::before { background: linear-gradient(0deg, var(--graphite), transparent 35%); }
-}

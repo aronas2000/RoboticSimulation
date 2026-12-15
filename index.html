@@ -21,26 +21,20 @@
 <header class="title-bar"><span class="taelox-wordmark"><span class="taelox-mark" aria-hidden="true"></span>TAELOX</span><button id="open-project" title="Open study" aria-label="Open study"><svg class="icon"><use href="#i-open"/></svg></button><button id="save-project" title="Save study" aria-label="Save study"><svg class="icon"><use href="#i-save"/></svg></button><input id="project-name" aria-label="Study name" maxlength="64"><span class="window-title">Taelox</span><span id="save-state">Browser study</span><button id="help" aria-label="Help">?</button></header>
 <section id="welcome-page" class="welcome-page" aria-labelledby="welcome-title">
  <div class="welcome-shell">
-  <header class="home-header">
-   <div class="home-brand"><span class="taelox-mark" aria-hidden="true"></span><strong>TAELOX</strong></div>
-   <button id="return-to-study" class="home-secondary" hidden>Back to open Study <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-  </header>
-  <section class="home-hero">
-   <div class="home-hero-copy">
-    <h1 id="welcome-title">Build your next<br><span>workcell.</span></h1>
-    <p>Design robotic cells, teach motion, and pick up right where you left off.</p>
-    <div class="home-hero-actions">
-     <button id="welcome-new" class="home-primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Study</button>
-     <button id="welcome-open" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Browse Studies</button>
-     <button id="welcome-library" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Global Libraries</button>
-    </div>
+  <header class="home-masthead">
+   <div class="home-brand-panel">
+    <span class="taelox-mark" aria-hidden="true"></span>
+    <h1 id="welcome-title">TAELOX</h1>
+    <p>Robotic Simulation &amp; AI</p>
    </div>
-   <figure class="home-hero-visual" aria-hidden="true">
-    <div class="home-orbit"></div>
-    <img src="/images/kr60ha-hero.webp" alt="" width="1120" height="670" fetchpriority="high">
-    <figcaption><span></span>KUKA KR 60 HA</figcaption>
-   </figure>
-  </section>
+   <div class="home-schematic" aria-hidden="true"></div>
+  </header>
+  <nav class="home-commands" aria-label="Workspace commands">
+   <button id="welcome-new" class="home-primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Study</button>
+   <button id="welcome-open" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Browse Studies</button>
+   <button id="welcome-library" class="home-secondary"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Global Libraries</button>
+   <button id="return-to-study" class="home-secondary" hidden>Back to open Study <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+  </nav>
   <section class="welcome-content" aria-labelledby="catalog-title">
    <div class="welcome-heading">
     <div><h2 id="catalog-title">Studies</h2><p id="study-total" aria-live="polite"></p></div>
