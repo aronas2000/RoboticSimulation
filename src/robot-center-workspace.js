@@ -119,7 +119,7 @@ export class RobotCenterWorkspace{
   if(!c||!token){this.status('Select a robot and finish the active edit or simulation first.',true);return false;}
   if(!this.hold.begin(request,token,performance.now()))return false;
   this.held={button,...input};button.classList.add('center-held');button.setAttribute('aria-pressed','true');
-  this.status('Jogging · release to stop');this.refresh();return true;
+  this.status('Jogging · release to stop');this.onHoldChange?.();this.refresh();return true;
  }
  increment(request){
   this.beforeJog();
@@ -163,7 +163,7 @@ export class RobotCenterWorkspace{
   }
   if(result.moved)this.persist();
   const error=/limit|unreachable|continuity|invalid|solution|locked/i.test(result.reason);
-  this.status(result.reason,error);this.sync(true);this.refresh();
+  this.status(result.reason,error);this.sync(true);this.onHoldChange?.();this.refresh();
  }
  refresh(){
   const c=this.getContext(),available=!!c?.model.joints.length,allowed=!!c?.allowed&&!this.panel.hidden;
@@ -181,6 +181,7 @@ export class RobotCenterWorkspace{
    $('center-operation-context').textContent='No robot selected';
   }
   for(const button of this.panel.querySelectorAll('[data-jog-sign]'))button.disabled=!allowed;
+  for(const input of this.panel.querySelectorAll('[data-joint],#tcp-inputs input,#apply-tcp,#active-tool,#active-base,#tool-length'))input.disabled=!allowed||!!this.hold.session;
   this.registry.refresh();
  }
  sync(force=false){
@@ -205,7 +206,7 @@ export class RobotCenterWorkspace{
   }else $('center-location-delta').textContent='Select one location to compare or update its taught pose.';
   const assignment=activeAssignment(c.robot);
   $('center-coordinate-note').textContent='Jog axes: '+refLabels[this.prefs.reference]+' · TCP pose fields: '+frameDefinition(c.robot,'base',assignment.baseId).name;
-  const key=JSON.stringify([c.owner.robotId,c.model.id,assignment,c.robot.currentJoints]);
+  const key=JSON.stringify([c.owner.robotId,c.model,assignment,c.robot.toolLength,c.robot.frames?.tools,c.robot.currentJoints]);
   const now=performance.now();
   if(!force&&key===this.diagnosticKey||!force&&now-this.lastDiagnostic<120)return;
   this.diagnosticKey=key;this.lastDiagnostic=now;

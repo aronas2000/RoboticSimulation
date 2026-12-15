@@ -6,6 +6,7 @@ import './command-workspace.css';
 import './graphic-viewer.css';
 import './tree-viewers.css';
 import './path-editor.css';
+import './robot-center.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -37,6 +38,8 @@ import { selectionKey,updateSceneSelection } from './viewer-interactions.js';
 import { ViewerWorkspace } from './viewer-workspace.js';
 import { TreeViewers } from './tree-viewers.js';
 import { PathEditorWorkspace } from './path-editor-workspace.js';
+import { RobotCenterWorkspace } from './robot-center-workspace.js';
+import { retaughtLocation } from './robot-jog.js';
 import { editPathCells, closestTracePoint, pickedPathLocation } from './path-editor-model.js';
 import { emptyTreeLayout,pruneTreeLayout,folderOf,treeRefKey,reorderTreeLocations } from './tree-layout.js';
 
@@ -69,7 +72,7 @@ function motionProject() {
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
 const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
-let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor;
+let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor,robotCenter;
 let pathPickDraft=null;
 let frameDraft=null;
 const expandedRobots = new Set();
@@ -175,7 +178,7 @@ function renderLive() {
   if (motion === project) viewport?.update(motion.currentJoints,tool);
   else viewport?.updateLibraryRobot(motion,true,tool);
   viewport?.setBaseFrames(motion,model,live.baseId,$('show-frames').checked && motion.visible!==false);
-  syncAttachedEquipment();
+  syncAttachedEquipment();robotCenter?.sync();
 }
 
 function setJoints(joints, save = true) {
@@ -223,6 +226,7 @@ function pauseSimulation(){
   renderTransport();
 }
 function stop() {
+  robotCenter?.stop();
   if (playing) { playing = false; persist(); }
   playbackRange=null;simulationPhase='idle';
   if (playbackFrameTarget) { playbackFrameTarget=null; renderLive(); }
@@ -536,6 +540,7 @@ function resetLocationSelection() {
 }
 
 function applyLocationSelection(ids, primary, anchor = primary) {
+  robotCenter?.stop('Location selection changed');
   selectedIds = new Set(activePath.targets.filter(target => ids.includes(target.id)).map(target => target.id));
   selectedId = selectedIds.has(primary) ? primary : [...selectedIds].at(-1) ?? null;
   selectionAnchor = anchor;
@@ -874,6 +879,7 @@ function download(filename, content, type) {
 }
 
 function moveTCP(pose) {
+  if(robotCenter){robotCenter.absolute(pose);return;}
   stop();
   const {toolId,baseId}=activeAssignment(motion);
   const solution = inverse(baseWorldMatrix(motion,activeModel(),baseId).multiply(matrixFromPose(pose)), motion.currentJoints, toolArgument(motion,toolId));
@@ -893,6 +899,7 @@ function robotFor(id) {
 
 function renderRobotCenter() {
   const activeId = robotId(motion);
+  $('robot-center-model').textContent=JOINTS.length?'Active robot · '+robotName():'';
   $('robot-center-list').innerHTML = studyRobots().map(robot => {
     const id = robotId(robot);
     const name = robot === project ? definition(project).name : robot.name;
@@ -905,7 +912,7 @@ function updateSelectionCommands() {
     || (selection?.kind === 'location' && isCurrentLocation(selection));
   $('go-to-location').disabled = selectedIds.size !== 1;
   updatePathCommands();
-  const robotCommandUnavailable = !activePath.id || !selectedRobot;
+  const robotCommandUnavailable = !activePath.id || !selectedRobot || playing || !!frameDraft || !!pathPickDraft || !!robotCenter?.hold.session;
   $('teach-target').disabled = robotCommandUnavailable || !canTeach();
   $('editor-teach-location').disabled = $('teach-target').disabled;
   $('editor-new-path').disabled = $('operation-new-path').disabled = !JOINTS.length || motion.paths.length >= MAX_ROBOT_PATHS;
@@ -923,6 +930,7 @@ function updateSelectionCommands() {
   viewerWorkspace?.refresh();treeViewers?.refresh();pathEditor?.refresh();refreshPathPickCommands();
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
   $('open-frame-builder').disabled=!JOINTS.length||!viewport;
+  robotCenter?.refresh();
 }
 
 function canTeach() {
@@ -930,6 +938,7 @@ function canTeach() {
 }
 
 function buildJog() {
+ robotCenter?.stop('Mechanism changed');
  JOINTS=activeModel().joints;HOME=activeModel().home;
  const empty=!JOINTS.length;
  for(const id of ['home','apply-tcp','tool-length','tcp-tab','open-robot-center'])$(id).disabled=empty;
@@ -939,14 +948,16 @@ function buildJog() {
  $('robot-center-model').textContent=empty ? '' : `Active robot · ${robotName()}`;
  renderRobotCenter();
  renderFrameControls();
- $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>`<div class="joint-row"><label class="joint-label" for="joint-${i}"><strong>${escape(joint.name)}</strong><span>${joint.type==='prismatic'?'Linear':'Revolute'}</span><div class="joint-value"><input id="joint-${i}" data-joint="${i}" type="number" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint angle"><span>${joint.type==='prismatic'?'mm':'°'}</span></div></label><input id="slider-${i}" data-joint="${i}" class="joint-slider" type="range" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint slider"><div class="joint-limits"><span>${fixed(joint.min)}</span><span>${fixed(joint.max)}</span></div></div>`).join('');
+ $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>'<div class="center-joint-row" data-center-axis="'+i+'"><div class="center-joint-heading"><label for="joint-'+i+'"><strong>'+escape(joint.name)+'</strong><small>'+(joint.type==='prismatic'?'mm':'deg')+(joint.locked?' · IK lock':'')+'</small></label><span class="center-limit-state">OK</span></div><div class="center-axis-controls"><button type="button" data-jog-joint="'+i+'" data-jog-sign="-1" aria-label="Jog '+escape(joint.name)+' minus">−</button><input id="joint-'+i+'" data-joint="'+i+'" type="number" min="'+joint.min+'" max="'+joint.max+'" step="any" aria-label="'+escape(joint.name)+' joint value"><button type="button" data-jog-joint="'+i+'" data-jog-sign="1" aria-label="Jog '+escape(joint.name)+' plus">+</button></div><div class="center-joint-scale"><span>'+fixed(joint.min)+'</span><div class="center-limit-track"><div class="center-limit-fill"></div><input id="slider-'+i+'" data-joint="'+i+'" class="joint-slider" type="range" min="'+joint.min+'" max="'+joint.max+'" step="any" aria-label="'+escape(joint.name)+' joint slider"></div><span>'+fixed(joint.max)+'</span></div></div>').join('');
+ robotCenter?.refresh();
 }
 buildJog();
 $('tcp-inputs').innerHTML=['x','y','z','a','b','c'].map(key=>`<label>${key.toUpperCase()}<input id="tcp-${key}" aria-label="TCP ${key.toUpperCase()}" type="number" step=".1"></label>`).join('');
-$('cartesian-buttons').innerHTML=['x','y','z'].flatMap(key=>[-1,1].map(sign=>`<button data-axis="${key}" data-sign="${sign}" aria-label="Jog ${key.toUpperCase()} ${sign<0?'minus':'plus'}">${key.toUpperCase()} ${sign<0?'−':'+'}</button>`)).join('');
+$('cartesian-buttons').innerHTML=['x','y','z','rx','ry','rz'].map(key=>'<div class="center-cartesian-row"><button type="button" data-jog-axis="'+key+'" data-jog-sign="-1" aria-label="Jog '+key.toUpperCase()+' minus">−</button><span>'+key.toUpperCase()+'</span><button type="button" data-jog-axis="'+key+'" data-jog-sign="1" aria-label="Jog '+key.toUpperCase()+' plus">+</button></div>').join('');
 function jointInput(event) {
  const input=event.target;if(!input.hasAttribute('data-joint'))return;
- if(input.type==='number'&&event.type==='input'&&(!input.value.trim()||!Number.isFinite(Number(input.value))))return;
+ if(input.type==='number'&&event.type==='input')return;
+ if(!robotJogAllowed()){input.value=motion.currentJoints[Number(input.dataset.joint)];return;}
  const i=Number(input.dataset.joint),joint=JOINTS[i],value=Number(input.value);
  stop();
  if(!input.value.trim()||!Number.isFinite(value)||value<joint.min||value>joint.max){toast(`${joint.name}: enter a value within the joint limits.`,true);input.value=motion.currentJoints[i];return;}
@@ -954,8 +965,8 @@ function jointInput(event) {
 }
 $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEventListener('change',jointInput);
 
-$('joints-tab').addEventListener('click', () => switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 0));
-$('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
+$('joints-tab').addEventListener('click', () => {robotCenter?.stop('Jog tab changed');switchTab(['joints-tab','tcp-tab'],['joints-control','tcp-control'],0);robotCenter?.sync(true);});
+$('tcp-tab').addEventListener('click', () => { robotCenter?.stop('Jog tab changed');renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
 $('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0));
 $('code-tab').addEventListener('click',showOlp);
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
@@ -1088,7 +1099,7 @@ function insertCopies(duplicate = false) {
 $('teach-target').addEventListener('click', () => teachLocation());
 $('update-target').addEventListener('click', () => {
   const target = selectedIds.size === 1 && selectedTarget();
-  if (target) pathEdit('Update location', () => { target.joints = [...motion.currentJoints]; });
+  if (target) pathEdit('Update location', () => { const next=retaughtLocation(target,motion.currentJoints,activeModel());activePath.targets=activePath.targets.map(t=>t.id===target.id?next:t); });
 });
 $('delete-target').addEventListener('click', () => deleteLocations());
 for (const [id, direction] of [['target-up', -1], ['target-down', 1]]) {
@@ -1213,14 +1224,6 @@ $('apply-tcp').addEventListener('click', () => {
   }
   moveTCP(Object.fromEntries(entries.map(([key, value]) => [key, Number(value)])));
 });
-$('cartesian-buttons').addEventListener('click', event => {
-  const button = event.target.closest('button');
-  if (!button) return;
-  const {toolId,baseId}=activeAssignment(motion);
-  const pose = tcpInBase(motion,activeModel(),baseId,forward(motion.currentJoints,toolArgument(motion,toolId)).tcp);
-  pose[button.dataset.axis] += Number(button.dataset.sign) * Number($('jog-step').value);
-  moveTCP(pose);
-});
 $('tool-length').addEventListener('change', event => {
   const value = Number(event.target.value);
   if (!event.target.value.trim() || !Number.isFinite(value) || value < 0 || value > 500) {
@@ -1232,6 +1235,7 @@ $('tool-length').addEventListener('change', event => {
 });
 
 function togglePlayback() {
+  robotCenter?.stop('Simulation started');
   if(frameDraft||pathPickDraft){toast('Finish or cancel the active pick mode before playback.',true);return;}
   if (!program?.segments.length) return;
   if (playing) { pauseSimulation(); return; }
@@ -1249,6 +1253,7 @@ function resetPlayback(){
   renderTransport();renderRows();
 }
 function seekSimulation(time){
+  robotCenter?.stop('Simulation seek');
   if(frameDraft||pathPickDraft)return;
   if(checkSimulationCollision({scanOnly:true}))return;
   if(playing)pauseSimulation();
@@ -1364,6 +1369,7 @@ $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
+  robotCenter?.tick(now);
   if (playing && program && !document.hidden) {
     // A hidden browser tab pauses the visual clock instead of skipping the program.
     const delta = Math.min((now - lastFrame) / 1000, 0.1);
@@ -1456,6 +1462,7 @@ function dropPickReference(kind, id) {
 $('clear-pick-reference').onclick = () => { clearPickReference(); persist(); };
 
 function clearSelection() {
+  robotCenter?.stop('Selection changed');
   $('selection-actions').hidePopover();
   if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
   resetLocationSelection();
@@ -1588,6 +1595,7 @@ function handleViewportPick(target, modifiers = {}) {
 }
 
 function selectObject(id,path='') {
+ robotCenter?.stop('Selection changed');
  const asset=project.geometry.find(a=>a.id===id);if(!asset)return;
  if(asset.attachment)expandedRobots.add(asset.attachment.robotId);
  if(path && path!=='0'){
@@ -2485,11 +2493,12 @@ $('collision-delete').onclick=()=>{
 };
 
 function openRobotCenter() {
-  if (!JOINTS.length) return;
+  if (!JOINTS.length || frameDraft || pathPickDraft || studies?.busy) return;
   if (selection?.kind !== 'robot' && selection?.kind !== 'location') selectRobot(motion);
   $('robot-center').hidden = false;
-  fitRobotCenter();
+  renderRobotCenter();renderLive();updateSelectionCommands();robotCenter?.sync(true);fitRobotCenter();
 }
+function robotJogAllowed(){return Boolean(JOINTS.length&&activePath.id&&!$('workspace').hidden&&!$('robot-center').hidden&&!studies?.busy&&!document.querySelector('dialog[open]')&&!frameDraft&&!pathPickDraft&&!playing);}
 
 function fitRobotCenter() {
   const panel = $('robot-center');
@@ -2504,6 +2513,7 @@ function fitRobotCenter() {
 new ResizeObserver(fitRobotCenter).observe($('viewport'));
 
 function setActiveFrames(assignment) {
+  robotCenter?.stop('Frame changed');
   if(!activePath.id)return;
   const current=activeAssignment(motion);
   const {toolId=current.toolId,baseId=current.baseId}=assignment;
@@ -2753,7 +2763,7 @@ $('frame-delete').onclick=()=>{
 };
 
 $('open-robot-center').onclick = openRobotCenter;
-$('close-robot-center').onclick = () => { $('robot-center').hidden = true; };
+$('close-robot-center').onclick = () => { robotCenter?.stop('Robot Center closed');$('robot-center').hidden = true;robotCenter?.refresh(); };
 $('robot-center-list').onclick = event => {
   const id = event.target.closest('[data-center-robot]')?.dataset.centerRobot;
   const robot = robotFor(id);
@@ -2800,6 +2810,7 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
 }});
 pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
 const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
+robotCenter=new RobotCenterWorkspace({registry:commandRegistry,getContext:()=>({owner:locationOwner(),robot:motion,model:activeModel(),path:activePath,selected:selectedIds.size===1?selectedTarget():null,allowed:robotJogAllowed()}),open:openRobotCenter,fit:fitRobotCenter,activatePath:id=>selectRobot(motion,undefined,id),selectLocation:id=>selectTarget(id),beforeJog:()=>{stop();elapsed=0;activeTarget=null;pathEditor?.syncPlayback(null);renderTransport();},applyJoints:setJoints,persist,status:solverStatus,toast,onHoldChange:updateSelectionCommands});
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
 // their state changes, including async worker results and save lifecycle.
@@ -2813,4 +2824,4 @@ for(const control of commandRegistry.targets.values())commandObserver.observe(co
 for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
 for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
 document.addEventListener('change',queueCommandRefresh);
-await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();pathEditor.refresh();
+await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();pathEditor.refresh();robotCenter.refresh();
