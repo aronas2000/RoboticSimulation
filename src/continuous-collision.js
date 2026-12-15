@@ -31,7 +31,7 @@ function note(pair,probe,fraction,joints,interval){
 }
 function unresolved(pair,message,fraction,joints,interval){
  if(pair.status==='overlap')return;
- pair.issues.add(message);
+ if(pair.issues.size<8)pair.issues.add(message);
  pair.unresolved++;
  const w={fraction,joints,status:'incomplete',...(interval?{interval:[interval.lo,interval.hi]}:{}),closest:{a:pair.a,b:pair.b,lowerBoundMm:null,overlap:false,exact:false,triangles:null}};
  pair.witness=chooseWitness(pair.witness,w);
@@ -72,7 +72,7 @@ export function scanContinuousPath(prepared,program,{poseContext,evaluatePose,wo
  maxPreviewBodies=limits.maxSweepPreviewBodies,maxPreviewBoxes=limits.maxSweepPreviewBoxes,maxPreviewIntervals=limits.maxSweepPreviewIntervals
 }={}){
  const {scene}=prepared,budget={remaining:maxNarrowChecks};
- let samples=0,pairChecks=0,intervals=0,certifiedIntervals=0,previewBoxes=0;
+ let samples=0,pairChecks=0,intervals=0,certifiedIntervals=0,previewBoxes=0,totalPreviewIntervals=0;
  const rows=[];
  const aggregate=sets=>sets.length?sets.reduce((status,set)=>worseCollision(status,set.status),'clear'):'unchecked';
  const canPose=()=>samples<maxSamples;
@@ -98,7 +98,7 @@ export function scanContinuousPath(prepared,program,{poseContext,evaluatePose,wo
   const bodyIds=[...new Set(pairs.flatMap(p=>[p.a,p.b]))].filter(i=>scene.bodies[i].dynamic&&scene.bodies[i].link!==0);
   const previewIds=bodyIds.slice(0,Math.max(0,Math.min(maxPreviewBodies,maxPreviewBoxes-previewBoxes)));
   const envelopes=new Map();
-  let previewComplete=previewIds.length===bodyIds.length,previewIntervals=0,roots;
+  let previewComplete=previewIds.length===bodyIds.length&&prepared.sets.every(s=>!s.issues.length),previewIntervals=0,roots;
   const q0=segment.samples?.[0]??program.startJoints;
   try{roots=segmentIntervals(segment);}catch(error){
    for(const p of pairs)unresolved(p,error.message,0,q0,null);
@@ -127,7 +127,7 @@ export function scanContinuousPath(prepared,program,{poseContext,evaluatePose,wo
   for(const root of roots){
    // Generate a conservative, per-body envelope over every root interval,
    // independently of early pair-contact exits. Preview caps are not analysis caps.
-   if(previewIds.length&&previewIntervals<maxPreviewIntervals){
+   if(previewIds.length&&totalPreviewIntervals<maxPreviewIntervals){
     try{
      const q=midpoint(root.q0,root.q1),pose=poseContext(prepared,q);
      for(const i of previewIds){
@@ -136,9 +136,9 @@ export function scanContinuousPath(prepared,program,{poseContext,evaluatePose,wo
       envelopes.set(i,unionWorldBoxes(envelopes.get(i),b));
      }
     }catch(error){previewComplete=false;}
-    previewIntervals++;
+    previewIntervals++;totalPreviewIntervals++;
    }else if(previewIds.length)previewComplete=false;
-   const pending=pairs.filter(p=>p.status!=='overlap');
+   const pending=pairs.filter(p=>p.status!=='overlap'&&!p.budgetStopped);
    if(!pending.length)continue;
    if(!canPose()||!canPair()){
     markRemaining(pending,workMessage,root);
@@ -183,7 +183,7 @@ export function scanContinuousPath(prepared,program,{poseContext,evaluatePose,wo
        if(!p.witness)note(p,{distanceMm:null,lowerBoundMm:boxLower,overlap:false},fraction,joints,interval);
        continue;
       }
-      const probe=pose.probe(p.a,p.b,target+movement+PAD_MM,budget);
+      const probe=pose.probe(p.a,p.b,target+movement+3*PAD_MM,budget);
       if(!probe.complete){
        unresolved(p,'BVH work budget exceeded; mesh interval is unresolved.',fraction,joints,interval);
        if(budget.remaining<=0)p.budgetStopped=true;
