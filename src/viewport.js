@@ -128,12 +128,17 @@ export class Viewport {
     this.resize();
     const canvas = this.renderer.domElement;
     let pointerStart;
+    let rightStart;
+    let panning;
     canvas.addEventListener('pointerdown', event => {
       pointerStart = event.button === 0 ? [event.clientX, event.clientY] : null;
+      rightStart = event.button === 2 ? [event.clientX, event.clientY] : null;
+      panning = false;
       this.setHighlight('hover', null);
     });
     canvas.addEventListener('pointermove', event => {
       if (event.buttons) {
+        if (rightStart && Math.hypot(event.clientX - rightStart[0], event.clientY - rightStart[1]) > 4) panning = true;
         if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) > 4) pointerStart = null;
         return;
       }
@@ -142,9 +147,20 @@ export class Viewport {
     canvas.addEventListener('pointerleave', () => this.setHighlight('hover', null));
     canvas.addEventListener('pointercancel', () => {
       pointerStart = null;
+      rightStart = null;
       this.setHighlight('hover', null);
     });
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
     canvas.addEventListener('pointerup', event => {
+      if (event.button === 2) {
+        const start = rightStart;
+        rightStart = null;
+        if (start && !panning && Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 4) {
+          const target = this.pickAt(event);
+          if (target) this.onContextPick?.(target, event);
+        }
+        return;
+      }
       const start = pointerStart;
       pointerStart = null;
       if (!start || event.button !== 0 || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4) return;
@@ -347,19 +363,37 @@ export class Viewport {
     });
   }
 
+  canFitSelection(target) {
+    const object = this.objectForPick(target);
+    return Boolean(object && visibleInScene(object));
+  }
+
+  fitSelection(target) {
+    const object = this.objectForPick(target);
+    if (!object || !visibleInScene(object)) return;
+    object.updateWorldMatrix(true, false);
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) return;
+    this.frameBounds(bounds, this.camera.position.clone().sub(this.controls.target));
+  }
+
   fit(view = 'iso') {
     const bounds=new THREE.Box3();
     if(this.robot?.visible)bounds.expandByObject(this.robot);
     if (this.library?.visible) for (const group of this.library.children) if (group.visible) bounds.expandByObject(group);
     for(const entry of this.assets.values())if(entry.asset.visible)bounds.expandByObject(entry.wrapper);
     if(bounds.isEmpty())bounds.set(new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(2,1,2));
+    const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],front:[0,-1,.0001]};
+    this.frameBounds(bounds, new THREE.Vector3(...directions[view]));
+  }
+
+  frameBounds(bounds, direction) {
     const center=bounds.getCenter(new THREE.Vector3());
     const size=bounds.getSize(new THREE.Vector3());
     const radius=Math.max(size.length()/2,.5);
     const distance=radius/Math.sin(THREE.MathUtils.degToRad(this.camera.fov/2))/Math.min(1,this.camera.aspect)*1.12;
     this.controls.target.copy(center);
-    const directions={iso:[1.5,-2,1.3],top:[0,-.0001,1],front:[0,-1,.0001]};
-    this.camera.position.copy(center).add(new THREE.Vector3(...directions[view]).normalize().multiplyScalar(distance));
+    this.camera.position.copy(center).add(direction.normalize().multiplyScalar(distance));
     this.camera.near=Math.max(.001,distance/10000);this.camera.far=Math.max(40,distance*20);this.camera.updateProjectionMatrix();
     this.controls.update();
   }

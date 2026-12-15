@@ -155,22 +155,91 @@ dialog p, .study-field, dialog label { color: var(--muted); }
 .toast { background: var(--graphite); color: var(--aluminum); border: 1px solid var(--border); }
 .toast.error, #webgl-error { background: #402623; border-color: #956054; color: var(--danger); }
 
-.pick-level {
+.viewport-tools {
   position: absolute;
   z-index: 2;
-  top: 8px;
+  top: 34px;
+  left: 12px;
   right: 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--slate);
   color: var(--muted);
   font-size: 12px;
 }
-.pick-level select {
-  padding: 4px 6px;
+.viewport-tools label { display: flex; align-items: center; gap: 5px; }
+.viewport-tools select { padding: 4px; border-radius: 3px; }
+#webgl-error, #import-progress { top: 86px; }
+
+#robot-center { z-index: 10; }
+.robot-center-list {
+  display: grid;
+  gap: 3px;
+  max-height: 132px;
+  overflow: auto;
+  margin-bottom: 9px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 4px;
+  background: var(--slate);
 }
+.robot-center-list button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 5px 7px;
+  text-align: left;
+  background: transparent;
+}
+.robot-center-list button[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: #387183;
+  color: var(--cyan);
+}
+.robot-center-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.selection-actions {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(270px, 100vw);
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--graphite);
+  color: var(--aluminum);
+  box-shadow: 0 9px 25px #0009;
+}
+.selection-actions strong {
+  display: block;
+  padding: 5px 7px 7px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.selection-actions button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+}
+.selection-actions button:hover, .robot-center-list button:hover { background: var(--hover); }
+
 .robot-link-row { padding-inline-start: 35px; }
 #link-properties {
   margin: 0;
