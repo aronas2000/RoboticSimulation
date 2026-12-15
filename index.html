@@ -137,6 +137,7 @@
 <div id="tree-command-targets" hidden><button type="button" id="object-new-folder">New Object Group</button><button type="button" id="object-rename">Rename Object</button><button type="button" id="object-delete-folder">Ungroup Objects</button><button type="button" id="object-move-folder">Move Object to Group</button><button type="button" id="object-expand-all">Expand Object Tree</button><button type="button" id="object-collapse-all">Collapse Object Tree</button><button type="button" id="operation-new-compound">New Compound Operation</button><button type="button" id="operation-rename-tree">Rename Operation</button><button type="button" id="operation-delete-compound">Ungroup Compound Operation</button><button type="button" id="operation-move-folder">Move to Compound Operation</button><button type="button" id="operation-expand-all">Expand Operation Tree</button><button type="button" id="operation-collapse-all">Collapse Operation Tree</button></div>
 <div id="path-editor-command-targets" hidden><button type="button" id="path-load-operations">Load Operations</button><button type="button" id="path-load-selected">Load Selected Operations</button><button type="button" id="path-unload-others">Unload Other Operations</button><button type="button" id="path-expand-all">Expand Path Rows</button><button type="button" id="path-collapse-all">Collapse Path Rows</button><button type="button" id="path-columns">Path Editor Columns</button><button type="button" id="path-copy-cells">Copy Cells</button><button type="button" id="path-paste-cells">Paste Cells</button><button type="button" id="path-add-by-pick">Add Location by Pick</button><button type="button" id="path-cancel-pick">Cancel Location Pick</button><button type="button" id="simulation-selected-range">Play Selected Range</button></div>
 <div id="robot-center-command-targets" hidden><button type="button" id="center-joint-jog">Joint Jog</button><button type="button" id="center-cartesian-jog">Cartesian Jog</button><button type="button" id="center-teach-pendant">Teach Pendant</button></div>
+<div hidden><button type="button" id="open-placement">Placement Manipulator</button><button type="button" id="placement-undo">Undo Object Placement</button><button type="button" id="placement-redo">Redo Object Placement</button></div>
 <input id="geometry-file" type="file" accept=".jt,.glb,.stl" multiple hidden>
 <main class="desktop-grid" id="desktop-grid">
  <aside id="operations-viewer" class="dock operations-dock"><div class="dock-title"><strong>Operation Viewer</strong><button type="button" class="dock-hide" id="hide-operations-panel" aria-label="Hide Operations" title="Hide Operations">×</button></div><div class="viewer-toolbar operations-toolbar" role="group" aria-label="Operations commands">
@@ -324,6 +325,27 @@
 <footer class="status-bar"><span class="status-value" id="program-status">Ready</span><span id="object-status">Import your JT cell geometry to begin</span><span id="verification-status" aria-live="polite"></span><span id="collision-status"></span><span>WORLD · mm / degrees</span></footer>
 </div>
 </div>
+<section id="placement-panel" class="floating-panel" hidden aria-label="Placement Manipulator">
+ <div class="floating-title"><strong>Placement Manipulator</strong><button type="button" id="placement-close" aria-label="Close placement manipulator">×</button></div>
+ <div class="floating-body placement-body">
+ <div class="placement-caption">Manipulated objects / locations</div><strong id="placement-targets"></strong>
+ <div class="placement-fields">
+  <label>Mode<select id="placement-mode"><option value="translate">Translate</option><option value="rotate">Rotate</option></select></label>
+  <label>Pivot<select id="placement-pivot"><option value="self">Self origin</option><option value="center">Geometric center</option></select></label>
+  <label>Frame of reference<select id="placement-reference"></select></label>
+  <label>Location relative to<select id="placement-relative-to"></select></label>
+  <label>Linear step · mm<input type="number" id="placement-step" min=".001" max="1000" step="any" value="10"></label>
+  <label>Angular step · deg<input type="number" id="placement-angle-step" min=".001" max="180" step="any" value="5"></label>
+  <label class="placement-check"><input type="checkbox" id="placement-step-snap">Snap by step</label><label class="placement-check"><input type="checkbox" id="placement-planes" checked>Plane handles</label>
+ </div>
+ <button type="button" id="placement-snap-pick">Snap pivot to point</button><p class="orientation-note" id="placement-snap-note"></p>
+ <form id="placement-absolute-form"><div class="placement-caption">Absolute pivot pose · mm / degrees</div><div class="placement-pose"><label>X<input type="number" step="any" id="placement-value-x" required></label><label>Y<input type="number" step="any" id="placement-value-y" required></label><label>Z<input type="number" step="any" id="placement-value-z" required></label><label>A<input type="number" step="any" id="placement-value-a" required></label><label>B<input type="number" step="any" id="placement-value-b" required></label><label>C<input type="number" step="any" id="placement-value-c" required></label></div><button type="submit">Preview absolute pose</button></form>
+ <form id="placement-relative-form"><div class="placement-caption">Increment in reference axes</div><div class="placement-pose"><label>X<input type="number" step="any" id="placement-delta-x" value="0" required></label><label>Y<input type="number" step="any" id="placement-delta-y" value="0" required></label><label>Z<input type="number" step="any" id="placement-delta-z" value="0" required></label><label>A<input type="number" step="any" id="placement-delta-a" value="0" required></label><label>B<input type="number" step="any" id="placement-delta-b" value="0" required></label><label>C<input type="number" step="any" id="placement-delta-c" value="0" required></label></div><button type="submit">Preview increment</button></form>
+ <p class="orientation-note">Cyan ghost = candidate placement. Original geometry and saved data are unchanged until Apply. ABC = Rz · Ry · Rx.</p>
+ <div id="placement-status" role="status" aria-live="polite"></div>
+ <div class="placement-footer"><button type="button" id="placement-reset">Reset</button><button type="button" id="placement-cancel">Cancel</button><button type="button" id="placement-apply" class="primary" disabled>Apply</button></div>
+ </div>
+</section>
 <section id="robot-center" hidden class="floating-panel" aria-label="Robot Center and Teach Pendant" data-jog-view="center">
  <div class="floating-title"><strong>Robot Center</strong><span class="center-simulation-label">SIMULATION</span><button type="button" id="center-stop-jog" title="Stop simulated jogging" disabled>Stop Jog</button><button type="button" id="center-toggle-view" title="Switch between Robot Center and Teach Pendant">Pendant view</button><button type="button" id="close-robot-center" aria-label="Close robot center">×</button></div>
  <div class="floating-body center-body">

@@ -10,7 +10,7 @@ export class PlacementGizmo{
   this.preview=new THREE.Group();this.preview.name='Placement preview';viewport.scene.add(this.preview);
   this.material=new THREE.MeshBasicMaterial({color:0x44cfee,transparent:true,opacity:.22,depthTest:true,depthWrite:false,side:THREE.DoubleSide});
   this.ray=new THREE.Raycaster();this.handles=[];this.drag=null;this.mode='translate';this.frame=new THREE.Matrix4();this.entries=[];
-  this.bind();this.build();
+  this.bind();this.build();viewport.placementUpdate=()=>this.update();
  }
  addHandle(geometry,axis,kind,position,quaternion,color,opacity=1){
   const m=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color,transparent:opacity<1,opacity,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
@@ -132,7 +132,7 @@ export class PlacementGizmo{
   if(this.drag?.pointerId!==event.pointerId)return false;
   event.preventDefault();event.stopImmediatePropagation();
   const d=this.drag,point=this.rayFor(event)?.intersectPlane(d.plane,new THREE.Vector3());if(!point)return true;
-  const settings=this.callbacks.settings();let next;
+  let settings;try{settings=this.callbacks.settings();}catch(error){this.callbacks.message(error.message);return true;}let next;
   if(d.kind==='rotate'){
    const a=d.point.clone().sub(d.origin).normalize(),b=point.clone().sub(d.origin).normalize();
    const degrees=THREE.MathUtils.radToDeg(Math.atan2(d.axis.dot(a.clone().cross(b)),a.dot(b)));

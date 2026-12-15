@@ -42,7 +42,7 @@ export class PlacementWorkspace{
  ensureGizmo(){
   const vp=this.getViewport();if(!vp)throw Error('Graphic Viewer unavailable.');
   if(!this.gizmo)this.gizmo=new PlacementGizmo(vp,{settings:()=>this.settings(),isSnapping:()=>this.snapping,snap:e=>this.snap(e),
-   begin:()=>{this.dragBase=this.session?.current.clone();},preview:(next,start)=>{if(this.session&&this.dragBase)this.setCurrent(deltaForPivot(start,next).multiply(this.dragBase));},end:()=>{this.dragBase=null;},message:m=>this.message(m,true)});
+   begin:()=>{this.dragBase=this.session?.current.clone();},preview:(next,start)=>{if(this.session&&this.dragBase)this.setCurrent(deltaForPivot(start,next).multiply(this.dragBase));},end:()=>{this.dragBase=null;this.render();},message:m=>this.message(m,true)});
  }
  open(){
   if(this.session)return;
