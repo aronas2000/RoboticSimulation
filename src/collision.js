@@ -60,18 +60,23 @@ export function boundClearance(a,b){
  return {overlap:lower<=EPS,lowerBoundMm:Math.max(0,(lower-EPS)*1000)};
 }
 export function matchesSelector(body,selector){
+ if(selector.kind==='robot'&&body.kind==='asset'&&body.robotId===selector.id)return selector.link===undefined;
  if(body.kind!==selector.kind||body.ownerId!==selector.id)return false;
  if(selector.kind==='robot')return selector.link===undefined||body.link===selector.link;
  const path=selector.path;
  return !path||body.path===path||body.path?.startsWith(path+'/');
 }
 function adjacent(a,b,parents){
+ // A flange-mounted asset has intentional contact with its mounting link.
+ if(a.kind==='asset'&&b.kind==='robot')return a.robotId===b.ownerId&&a.link===b.link;
+ if(b.kind==='asset'&&a.kind==='robot')return b.robotId===a.ownerId&&b.link===a.link;
  if(a.kind!=='robot'||b.kind!=='robot'||a.ownerId!==b.ownerId)return false;
  if(a.link===b.link)return true;
  const p=parents[a.ownerId]??[];
  return p[a.link]===b.link||p[b.link]===a.link;
 }
 function applicableIssue(issue,selector){
+ if(selector.kind==='robot'&&issue.kind==='asset'&&issue.robotId===selector.id)return selector.link===undefined;
  return issue.kind===selector.kind&&issue.ownerId===selector.id&&(selector.kind==='robot'?
    selector.link===undefined||issue.link===undefined||issue.link===selector.link:
    !selector.path||!issue.path||issue.path===selector.path||issue.path.startsWith(selector.path+'/')||selector.path.startsWith(issue.path+'/'));
@@ -99,6 +104,10 @@ export function prepareCollisionScene(scene,sets,{maxPairs=COLLISION_LIMITS.maxP
    if(i===j)continue;
    const left=scene.bodies[i],right=scene.bodies[j];
    if(left.kind==='robot'&&right.kind==='robot'&&left.ownerId===right.ownerId&&left.link===right.link)continue;
+   // Whole-robot self checks treat each attached asset as a single assembly.
+   // Explicit component-to-component sets can still check its internal geometry.
+   if(left.kind==='asset'&&right.kind==='asset'&&left.robotId&&left.ownerId===right.ownerId&&
+      !(set.groupA.some(selector=>selector.kind==='asset'&&matchesSelector(left,selector))&&set.groupB.some(selector=>selector.kind==='asset'&&matchesSelector(right,selector))))continue;
    if(set.ignoreAdjacent&&adjacent(left,right,scene.parents??{}))continue;
    const key=Math.min(i,j)+':'+Math.max(i,j);
    if(seen.has(key))continue;

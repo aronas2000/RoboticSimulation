@@ -6,6 +6,7 @@ import { validateFrameConfig, validateFrameAssignment } from './frames.js';
 import { validateTiming } from './timing.js';
 import { validateOlpSettings, validateOlpLocation } from './olp-settings.js';
 import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
+import { validateEquipmentAssets } from './equipment.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -147,6 +148,10 @@ export function validateProject(input, resolveResource = robotResource) {
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
     if (input.version >= 4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resolveResource, hasPaths);
   }
+  if(result.geometry?.some(asset=>asset.attachment!==undefined||asset.equipment!==undefined)){
+    if(!hasPaths)throw Error('Equipment modeling requires Study version 5.');
+    result.geometry=validateEquipmentAssets(result.geometry,result);
+  }
   if(input.collisionSets!==undefined){
     if(!hasPaths)throw Error('Collision sets require Study version 5.');
     result.collisionSets=validateCollisionSets(input.collisionSets,result,robot=>resolveResource(robot.resourceId,robot.resourceVersion).model);
@@ -224,6 +229,7 @@ export function duplicateStudy(input,name,resolveResource) {
    path.targets.forEach(target => { target.id = crypto.randomUUID(); });
   }
  }
+ for(const asset of project.geometry)if(asset.attachment)asset.attachment.robotId=robotIds.get(asset.attachment.robotId)??asset.attachment.robotId;
  if(project.collisionSets)project.collisionSets=remapCollisionSets(project.collisionSets,robotIds,assets);
  return validateProject(project,resolveResource);
 }
