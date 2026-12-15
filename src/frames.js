@@ -80,6 +80,7 @@ export function upsertFrame(robot,kind,frame){
 export function deleteFrame(robot,kind,id){
  if(!['tool','base'].includes(kind))throw Error('Invalid frame kind.');
  const next=structuredClone(frameSettings(robot)),field=kind==='tool'?'tools':'bases';
+ if(robot.olp?.[field]?.some(mapping=>mapping.frameId===id))throw Error('Remove the controller frame mapping before deleting this frame.');
  if(!next[field].some(frame=>frame.id===id))throw Error('Built-in frames cannot be removed.');
  if(id===(kind==='tool'?next.activeToolId:next.activeBaseId))throw Error('Select another active frame before deleting this one.');
  const path=(robot.paths??[{name:'Program',targets:robot.targets??[]}]).find(p=>p.targets.some(t=>locationAssignment(t)[kind==='tool'?'toolId':'baseId']===id));
