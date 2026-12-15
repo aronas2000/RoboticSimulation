@@ -571,3 +571,20 @@ test('equipment attachments and component positions persist with private geometr
  const invalid=structuredClone(opened);invalid.geometry[0].attachment.robotId='missing';
  assert.equal((await request(url,'PUT',{document:invalid,baseRevision:2})).status,400);
 });
+
+
+test('geometry-constructed frame coordinates persist and remain robot-owned on duplicate',async()=>{
+ const {request}=fixture();
+ const document=upgradeStudyPaths(createKukaStudy());
+ const pose=[34.135,-12.8,180.367,28.5,-14.5,52.8];
+ document.frames={tools:[{id:'picked-tcp',name:'Picked TCP',pose}],bases:[{id:'picked-base',name:'Fixture reference',pose:[400,500,700,90,0,0]}],activeToolId:'picked-tcp',activeBaseId:'picked-base'};
+ document.paths[0].targets[0].toolId='picked-tcp';document.paths[0].targets[0].baseId='picked-base';
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const opened=(await request('/studies/'+created.body.study.id)).body.document;
+ assert.deepEqual(opened.frames,document.frames);
+ const copy=duplicateStudy(opened,'Constructed frames copy');
+ assert.deepEqual(copy.frames,document.frames);
+ assert.equal(copy.paths[0].targets[0].toolId,'picked-tcp');
+ assert.equal(copy.paths[0].targets[0].baseId,'picked-base');
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+});
