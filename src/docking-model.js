@@ -10,7 +10,6 @@ export const DOCK_ZONES=Object.freeze(['left','right','bottom']);
 export const MAX_PROFILES=12;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const num=(n,fallback,min,max)=>Number.isFinite(n)?clamp(n,min,max):fallback;
-const own=(o,k)=>Object.hasOwn(o??{},k);
 export const DEFAULT_TOOLBAR_GROUPS=Object.freeze(['navigation','display','view','pick','selection','filters']);
 export function normalizeToolbar(input){
  const groups=Array.isArray(input?.groups)?DEFAULT_TOOLBAR_GROUPS.filter(g=>input.groups.includes(g)):[...DEFAULT_TOOLBAR_GROUPS];
@@ -27,7 +26,8 @@ export function defaultLayout(){
 }
 export function normalizeLayout(input){
  const base=defaultLayout(),legacy=input&&input.version!==2;
- if(!input||typeof input!=='object')return base;
+ if(!input||typeof input!=='object'||Array.isArray(input))return base;
+ if(input.version!==undefined&&input.version!==1&&input.version!==2)return base;
  const out={...base,compact:input.compact!==false,toolbar:normalizeToolbar(input.toolbar)};
  const seen=new Set();
  for(const id of PANEL_IDS){
@@ -60,7 +60,7 @@ export function normalizeLayout(input){
   const previous=legacy?(zone==='left'?input.operations?.size:zone==='right'?input.objects?.size:input.path?.size):input.sizes?.[zone];
   out.sizes[zone]=num(previous,base.sizes[zone],zone==='bottom'?150:155,zone==='bottom'?1000:900);
   const w=legacy?base.weights[zone]:input.weights?.[zone];
-  const weights=groups.map((_,i)=>num(w?.[i],1,.08,10));
+  const weights=groups.map((_,i)=>num(w?.[i],base.weights[zone][i]??1,1e-9,10));
   const total=weights.reduce((a,b)=>a+b,0)||1;
   out.weights[zone]=weights.map(v=>v/total);
  }
@@ -80,7 +80,7 @@ export function movePanel(layout,id,{mode='docked',zone,targetGroup=null,positio
  // Capture target membership before removing the source from its old group.
  const target=next.zones[zone].find(g=>g.id===targetGroup);
  const previous=groupFor(next,id);
- if(mode==='docked'&&target&&previous?.group.id===target.id&&position==='tab'){target.active=id;p.visible=true;return next;}
+ if(mode==='docked'&&target&&previous?.group.id===target.id&&(position==='tab'||target.tabs.length===1)){target.active=id;p.visible=true;return next;}
  for(const side of DOCK_ZONES){
   const groups=next.zones[side],oldWeights=next.weights[side],remaining=[],weights=[];
   groups.forEach((g,i)=>{g.tabs=g.tabs.filter(t=>t!==id);if(g.tabs.length){if(!g.tabs.includes(g.active))g.active=g.tabs[0];remaining.push(g);weights.push(oldWeights[i]??1);}});
@@ -101,7 +101,7 @@ export function movePanel(layout,id,{mode='docked',zone,targetGroup=null,positio
 }
 export function revealPanel(layout,id){
  if(!PANEL_IDS.includes(id))return normalizeLayout(layout);
- const next=structuredClone(layout);next.panels[id].visible=true;
+ const next=normalizeLayout(layout);next.panels[id].visible=true;
  const found=groupFor(next,id);if(found)found.group.active=id;return next;
 }
 export function fitFloat(rect,area){

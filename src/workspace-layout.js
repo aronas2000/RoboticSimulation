@@ -57,8 +57,8 @@ export class WorkspaceLayout{
     const id=this.autoOpen;this.closeAuto();this.rails[this.layout.panels[id].zone].querySelector('[data-auto-panel="'+id+'"]')?.focus();e.preventDefault();e.stopPropagation();
    }
   },true);
-  window.addEventListener('blur',()=>this.cancelDrag());
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)this.cancelDrag();});
+  window.addEventListener('blur',()=>{this.cancelDrag();this.closeAuto();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){this.cancelDrag();this.closeAuto();}});
   new ResizeObserver(()=>this.measure()).observe(this.grid);
   window.addEventListener('resize',()=>this.measure());
   window.addEventListener('scroll',()=>this.measure(),{passive:true});
@@ -94,13 +94,13 @@ export class WorkspaceLayout{
  max(z){const r=this.grid.getBoundingClientRect();return z==='bottom'?Math.max(150,Math.min(1000,r.height*.68)):Math.max(155,Math.min(900,r.width*.43));}
  resizeZone(z,n){this.layout.sizes[z]=Math.round(clamp(n,z==='bottom'?150:155,this.max(z)));this.measure();}
  area(){
-  const r=this.grid.getBoundingClientRect(),left=Math.max(0,r.left),top=Math.max(0,r.top);
+  const r=this.grid.getBoundingClientRect(),left=clamp(r.left,0,Math.max(0,innerWidth-1)),top=clamp(r.top,0,Math.max(0,innerHeight-1));
   return {left,top,width:Math.max(1,Math.min(innerWidth,r.right)-left),height:Math.max(1,Math.min(innerHeight,r.bottom)-top)};
  }
  bindDrag(handle,id,tab=false){
   handle.addEventListener('pointerdown',e=>{
    if(!e.isPrimary||e.button!==0||this.drag||this.focused||(!tab&&e.target.closest('button,select,input,textarea,a')))return;
-   const start={x:e.clientX,y:e.clientY},bounds=this.panels.get(id).getBoundingClientRect();
+   const start={x:e.clientX,y:e.clientY},bounds=handle.getBoundingClientRect();
    const d={id,handle,pointerId:e.pointerId,start,bounds,active:false,drop:null};this.drag=d;
    const move=event=>{
     if(this.drag!==d||event.pointerId!==d.pointerId)return;
@@ -191,7 +191,7 @@ export class WorkspaceLayout{
    this.bindDrag(b,id,true);tabs.append(b);
   }
   host.append(tabs);
-  for(const id of g.tabs){const p=this.panels.get(id);host.append(p);p.hidden=id!==g.active;}
+  for(const id of g.tabs){const p=this.panels.get(id);host.append(p);p.hidden=id!==g.active;if(g.tabs.length>1){p.setAttribute('role','tabpanel');p.setAttribute('aria-labelledby','dock-tab-'+id);}}
   this.groups.set(g.id,{host,zone,group:g});return host;
  }
  groupSplitter(z,a,b){
@@ -216,7 +216,7 @@ export class WorkspaceLayout{
   const resize=(r,dx,dy)=>{this.layout.panels[id].float=storeFloat({left:r.left,top:r.top,width:r.width+dx,height:r.height+dy},this.area());this.positionFloat(id);};
   trackDrag(grip,()=>host.getBoundingClientRect(),resize,()=>this.save());
   grip.onkeydown=e=>{const m={ArrowLeft:[-20,0],ArrowRight:[20,0],ArrowUp:[0,-20],ArrowDown:[0,20]}[e.key];if(!m)return;e.preventDefault();e.stopPropagation();resize(host.getBoundingClientRect(),...m);this.save();};
-  host.addEventListener('pointerdown',()=>this.raise(id),true);this.floats.set(id,host);this.floatLayer.append(host);
+  host.addEventListener('pointerdown',()=>this.raise(id),true);host.addEventListener('focusin',()=>this.raise(id));this.floats.set(id,host);this.floatLayer.append(host);
  }
  raise(id){for(const [key,host] of this.floats)host.style.zIndex=key===id?'19':'18';}
  positionFloat(id){
@@ -224,8 +224,8 @@ export class WorkspaceLayout{
   const rect=fitFloat(this.layout.panels[id].float,this.area());for(const [key,v] of Object.entries(rect))host.style[key]=v+'px';
  }
  render(){
-  this.cancelDrag();this.closeAuto();const focus=document.activeElement;
-  for(const [id,p] of this.panels){p.hidden=true;this.parking.append(p);this.menu(id);}
+  const focus=document.activeElement;this.cancelDrag();this.closeAuto();
+  for(const [id,p] of this.panels){p.hidden=true;p.removeAttribute('role');p.removeAttribute('aria-labelledby');this.parking.append(p);this.menu(id);}
   this.groups.clear();this.floats.clear();this.floatLayer.replaceChildren();
   $('workspace').classList.toggle('compact-ribbon',this.layout.compact);
   const compact=$('compact-ribbon-toggle');compact.setAttribute('aria-pressed',String(this.layout.compact));compact.querySelector('span').textContent=this.layout.compact?'Expand ribbon':'Compact ribbon';
@@ -237,7 +237,7 @@ export class WorkspaceLayout{
    if(!this.focused)for(const id of PANEL_IDS){
     const p=this.layout.panels[id];if(p.zone!==z||p.mode!=='auto'||!p.visible)continue;
     const b=el('button','dock-auto-tab',DOCK_PANELS[id].title);b.type='button';b.dataset.autoPanel=id;b.setAttribute('aria-controls',IDS[id]);b.setAttribute('aria-expanded','false');
-    b.onpointerenter=e=>{if(e.pointerType!=='touch')this.showAuto(id);};b.onpointerleave=()=>this.scheduleClose();b.onfocus=()=>this.clearTimer();
+    b.onpointerenter=e=>{if(e.pointerType!=='touch'&&!this.drag)this.showAuto(id);};b.onpointerleave=()=>this.scheduleClose();b.onfocus=()=>this.clearTimer();
     b.onclick=()=>{if(this.autoOpen===id&&this.autoLatched)this.closeAuto();else{this.showAuto(id,true);this.panels.get(id).querySelector('.dock-panel-menu')?.focus({preventScroll:true});}};rail.append(b);
    }
    rail.hidden=!rail.children.length;
@@ -260,8 +260,10 @@ export class WorkspaceLayout{
   }
   for(const id of this.floats.keys())this.positionFloat(id);
   if(this.autoOpen){
-   const p=this.layout.panels[this.autoOpen],a=this.area(),w=Math.max(1,Math.min(p.zone==='bottom'?a.width-12:this.layout.sizes[p.zone],a.width-12)),h=Math.max(1,Math.min(p.zone==='bottom'?this.layout.sizes.bottom:a.height-12,a.height-12));
-   Object.assign(this.autoHost.style,{left:(p.zone==='right'?a.left+a.width-w-6:a.left+6)+'px',top:(p.zone==='bottom'?a.top+a.height-h-6:a.top+6)+'px',width:w+'px',height:h+'px'});
+   const p=this.layout.panels[this.autoOpen],a=this.area(),mobile=innerWidth<=760,side=p.zone,inset=mobile?6:27;
+   const w=Math.max(1,Math.min(side==='bottom'||mobile?a.width-12:this.layout.sizes[side],a.width-(side==='bottom'||mobile?12:inset+6))),h=Math.max(1,Math.min(side==='bottom'?this.layout.sizes.bottom:a.height-12,a.height-(side==='bottom'&&!mobile?33:12)));
+   const left=side==='right'&&!mobile?a.left+a.width-w-inset:a.left+(side==='left'?inset:6),top=side==='bottom'&&!mobile?a.top+a.height-h-27:a.top+6;
+   Object.assign(this.autoHost.style,{left:left+'px',top:top+'px',width:w+'px',height:h+'px'});
   }
  }
  applyToolbar(){

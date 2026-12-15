@@ -68,3 +68,6 @@
  .advanced-docking>.dock-auto-rail{order:1;flex-direction:row;min-height:27px;flex:none}
  .dock-auto-left .dock-auto-tab,.dock-auto-right .dock-auto-tab{writing-mode:horizontal-tb}
 }
+
+.dock-title-actions .dock-panel-menu{width:64px;min-width:44px}
+.advanced-docking :is(.dock-group-tab,.dock-auto-tab,.dock-float-grip):focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
