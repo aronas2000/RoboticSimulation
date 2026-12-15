@@ -48,6 +48,7 @@ let selection = null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
 let selectedId = activePath.targets[0]?.id ?? null;
+let browsedOperation = null;
 let program;
 let programError = '';
 let exportError = '';
@@ -126,6 +127,7 @@ function selectedTarget() { return activePath.targets.find(target => target.id =
 
 function selectTarget(id) {
   selectedId = id;
+  browsedOperation = { robotId: robotId(motion), pathId: activePath.id, locationId: id };
   renderRows();
   renderOperations();
   redrawPath();
@@ -500,18 +502,38 @@ function animate(now) {
 }
 requestAnimationFrame(animate);
 
+function resolveBrowsedOperation() {
+  const robot = robotFor(browsedOperation?.robotId);
+  const path = robot?.paths.find(path => path.id === browsedOperation.pathId);
+  const location = path?.targets.find(target => target.id === browsedOperation.locationId);
+  return { robot, path, location };
+}
+
 function renderOperations() {
   $('object-status').textContent = `${project.geometry.length} imported files · ${activePath.targets.length} locations`;
+  const { robot: browsingRobot, path: browsingPath, location: browsingLocation } = resolveBrowsedOperation();
+  const canActivate = Boolean(browsingPath) && (browsingRobot !== motion || browsingPath !== activePath);
+  $('set-current-operation').disabled = !canActivate;
+  const status = $('operation-browse-status');
+  status.hidden = !canActivate;
+  const label = canActivate ? `Browsing ${browsingRobot === project ? definition(project).name : browsingRobot.name} · ${browsingPath.name}` : '';
+  if (status.textContent !== label) status.textContent = label;
+
   const root = `<div class="op-root">${icon('open')}<span>${escape(project.name)}</span></div>`;
   const robots = studyRobots().map(robot => {
     const id = escape(robotId(robot));
     const name = escape(robot === project ? definition(project).name : robot.name);
-    const robotButton = `<button type="button" class="op-robot" data-op-robot="${id}" aria-pressed="${robot === motion}">${icon('robot')}<span>${name}</span></button>`;
+    const robotButton = `<button type="button" class="op-robot" data-op-robot aria-pressed="${robot === browsingRobot && !browsingPath}">${icon('robot')}<span>${name}</span></button>`;
     const paths = robot.paths.map(path => {
       const current = robot === motion && path === activePath;
-      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-pressed="${current}">${icon('target')}<span>${escape(path.name)}</span><small>${path.targets.length}</small></button>`;
-      const locations = current ? path.targets.map(target => `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${target.id === selectedId}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`).join('') : '';
-      return `<li>${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
+      const browsing = robot === browsingRobot && path === browsingPath;
+      const currentBadge = current ? '<span class="op-current-badge" aria-hidden="true">Current</span>' : '';
+      const pathButton = `<button type="button" class="op-path" data-op-path="${escape(path.id)}" aria-current="${current}" aria-pressed="${browsing && !browsingLocation}">${icon('target')}<span class="op-name" title="${escape(path.name)}">${escape(path.name)}</span>${currentBadge}<small>${path.targets.length}</small></button>`;
+      const locations = current || browsing ? path.targets.map(target => {
+        const selected = browsing ? target === browsingLocation : current && target.id === selectedId;
+        return `<li><button type="button" class="op-target" data-target="${escape(target.id)}" aria-pressed="${selected}"><small>${target.motion}</small><span>${escape(target.name)}</span></button></li>`;
+      }).join('') : '';
+      return `<li data-op-path-id="${escape(path.id)}">${pathButton}${locations ? `<ul>${locations}</ul>` : ''}</li>`;
     }).join('');
     return `<li data-op-owner="${id}">${robotButton}<ul>${paths}</ul></li>`;
   }).join('');
@@ -723,7 +745,7 @@ async function replaceStudy(candidate) {
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
- project=candidate;motion=project;activePaths.clear();
+ project=candidate;motion=project;activePaths.clear();browsedOperation=null;
  activePath=project.paths[0]??emptyPath;selectedId=activePath.targets[0]?.id??null;
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
@@ -842,22 +864,57 @@ for (const [id, field] of [['pick-level', 'pickLevel'], ['pick-intent', 'pickInt
     viewport.clearPickPreview();
   };
 }
-$('operations-tree').onclick = event => {
-  const button = event.target.closest('button');
-  if (!button) return;
-  const owner = button.closest('[data-op-owner]');
-  const robot = robotFor(owner?.dataset.opOwner);
-  if (!robot) return;
-  const { target, opPath } = button.dataset;
+function operationRow(button) {
+  if (!button) return null;
+  const robotId = button.closest('[data-op-owner]')?.dataset.opOwner;
+  if (!robotId) return null;
+  const pathId = button.closest('[data-op-path-id]')?.dataset.opPathId;
+  return { robotId, pathId, locationId: button.dataset.target };
+}
+
+function focusOperation({ robotId, pathId, locationId }) {
+  const owner = $('operations-tree').querySelector(`[data-op-owner="${CSS.escape(robotId)}"]`);
+  const path = pathId === undefined ? null : owner?.querySelector(`[data-op-path-id="${CSS.escape(pathId)}"]`);
+  const button = locationId !== undefined ? path?.querySelector(`[data-target="${CSS.escape(locationId)}"]`)
+    : path ? path.querySelector('[data-op-path]') : owner?.querySelector('[data-op-robot]');
+  button?.focus();
+}
+
+function activateBrowsedOperation() {
+  const { robot, path, location } = resolveBrowsedOperation();
+  if (!robot || !path) return;
+  selectRobot(robot, undefined, path.id);
   showPaths();
-  if (target !== undefined) {
-    selectTarget(target);
-    $('targets-body').querySelector(`[data-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
-  } else selectRobot(robot, undefined, opPath);
-  const ownerSelector = `[data-op-owner="${CSS.escape(robotId(robot))}"]`;
-  const buttonSelector = target !== undefined ? `[data-target="${CSS.escape(target)}"]`
-    : opPath !== undefined ? `[data-op-path="${CSS.escape(opPath)}"]` : '[data-op-robot]';
-  $('operations-tree').querySelector(`${ownerSelector} ${buttonSelector}`)?.focus();
+  if (location) selectTarget(location.id);
+  renderOperations();
+  focusOperation(browsedOperation);
+}
+
+$('set-current-operation').onclick = activateBrowsedOperation;
+$('operations-tree').onclick = event => {
+  const row = operationRow(event.target.closest('button'));
+  if (!row) return;
+  browsedOperation = row;
+  const { robot, path, location } = resolveBrowsedOperation();
+  if (robot === motion && path === activePath && location) {
+    showPaths();
+    selectTarget(location.id);
+    $('targets-body').querySelector(`[data-id="${CSS.escape(location.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  } else renderOperations();
+  focusOperation(row);
+};
+
+$('operations-tree').oncontextmenu = event => {
+  const row = operationRow(event.target.closest('button'));
+  if (row?.pathId === undefined) return;
+  event.preventDefault();
+  const anchor = event.target.getBoundingClientRect();
+  browsedOperation = row;
+  const { robot, path } = resolveBrowsedOperation();
+  renderOperations();
+  focusOperation(row);
+  if (!path || (robot === motion && path === activePath)) return;
+  showCommandMenu(path.name, [['Set Current Operation', activateBrowsedOperation]], event, anchor);
 };
 
 function showPaths() {
@@ -949,7 +1006,6 @@ function showSelectionActions(target, event) {
   if (target.kind === 'location') return;
   const anchor = event.target.getBoundingClientRect();
   handleViewportPick(target);
-  const menu = $('selection-actions');
   const actions = [];
   if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
   if (target.kind === 'robot') {
@@ -966,8 +1022,12 @@ function showSelectionActions(target, event) {
       renderObjects();
     }]);
   }
-  if (!actions.length) return;
-  $('selection-actions-title').textContent = $('selection-properties').textContent;
+  if (actions.length) showCommandMenu($('selection-properties').textContent, actions, event, anchor);
+}
+
+function showCommandMenu(title, actions, event, anchor) {
+  const menu = $('selection-actions');
+  $('selection-actions-title').textContent = title;
   $('selection-actions-buttons').replaceChildren(...actions.map(([label, run]) => {
     const button = document.createElement('button');
     button.type = 'button';

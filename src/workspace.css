@@ -124,3 +124,28 @@
 .compact-ribbon .command > svg { width: 18px; height: 18px; }
 .compact-ribbon .command[aria-pressed="true"] { background: var(--selected); }
 #viewport:focus-visible { outline-offset: -2px; }
+
+.operations-toolbar {
+  height: auto;
+  min-height: 34px;
+  flex-wrap: wrap;
+}
+.operations-toolbar .button { padding: 4px 7px; }
+#operation-browse-status {
+  margin: 0;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#operations-tree button.op-path[aria-current="true"] { box-shadow: inset 2px 0 var(--orange); }
+#operations-tree .op-path .icon { flex: 0 0 14px; width: 14px; height: 14px; }
+#operations-tree .op-path .op-current-badge {
+  flex: none;
+  padding: 1px 3px;
+  color: var(--orange);
+  font-size: 10px;
+}
+#operations-tree .op-path .op-name { flex: 1 1 auto; }
+#operations-tree .op-path small { flex: none; margin-left: 0; }

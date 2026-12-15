@@ -83,7 +83,10 @@
 </div>
 <input id="geometry-file" type="file" accept=".jt,.glb,.stl" multiple hidden>
 <main class="desktop-grid" id="desktop-grid">
- <aside id="operations-viewer" class="dock operations-dock"><div class="dock-title"><strong>Operations</strong><button type="button" class="dock-hide" id="hide-operations-panel" aria-label="Hide Operations" title="Hide Operations">×</button></div><div class="viewer-toolbar"><svg class="icon"><use href="#i-open"/></svg><button id="operation-new-path" type="button" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Path</button></div><div id="operations-tree" class="operations-tree" aria-label="Study operations"></div></aside>
+ <aside id="operations-viewer" class="dock operations-dock"><div class="dock-title"><strong>Operations</strong><button type="button" class="dock-hide" id="hide-operations-panel" aria-label="Hide Operations" title="Hide Operations">×</button></div><div class="viewer-toolbar operations-toolbar" role="group" aria-label="Operations commands">
+ <button id="operation-new-path" type="button" class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Path</button>
+ <button id="set-current-operation" type="button" class="button" disabled>Set Current Operation</button>
+</div><p id="operation-browse-status" role="status" hidden></p><div id="operations-tree" class="operations-tree" aria-label="Study operations"></div></aside>
  <div id="resize-operations" class="splitter vertical" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="operations-viewer" aria-label="Resize Operations"></div>
  <aside id="objects-viewer" class="dock objects-dock"><div class="dock-title"><strong>Objects</strong><button type="button" class="dock-hide" id="hide-objects-panel" aria-label="Hide Objects" title="Hide Objects">×</button></div><div class="viewer-toolbar"><svg class="icon"><use href="#i-cube"/></svg><input id="object-filter" placeholder="Filter objects" aria-label="Filter objects"></div><div id="object-tree" class="object-tree"></div><section class="properties-viewer"><div class="properties-title">Properties</div><div id="selection-properties" aria-live="polite">No object selected.</div>
 <div id="pick-reference" hidden>
