@@ -81,3 +81,23 @@ test('hover and committed highlights remain independent across shared meshes', (
   assert.equal(viewport.selection, null);
   assert.ok(!viewport.scene.children.includes(committed));
 });
+
+test('Fit selection frames the chosen robot link from the current view and skips hidden robots', () => {
+  const viewport = selectionScene();
+  viewport.camera = new THREE.PerspectiveCamera(40, 1.4, 0.1, 100);
+  const direction = new THREE.Vector3(1, -2, 3).normalize();
+  viewport.camera.position.copy(direction).multiplyScalar(8);
+  viewport.controls = { target: new THREE.Vector3(), update() {} };
+  const link = { kind: 'robot', id: 'right', link: 1 };
+
+  assert.ok(viewport.canFitSelection(link));
+  viewport.fitSelection(link);
+  assert.deepEqual(viewport.controls.target.toArray(), [2, 1.5, 0]);
+  assert.ok(viewport.camera.position.clone().sub(viewport.controls.target).normalize().distanceTo(direction) < 1e-8);
+
+  viewport.libraryRobots.get('left').root.visible = false;
+  const hidden = { kind: 'robot', id: 'left' };
+  assert.equal(viewport.canFitSelection(hidden), false);
+  viewport.fitSelection(hidden);
+  assert.deepEqual(viewport.controls.target.toArray(), [2, 1.5, 0]);
+});

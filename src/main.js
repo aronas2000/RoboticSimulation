@@ -39,6 +39,7 @@ const expandedFiles=new Set(),expandedNodes=new Set();
 let selectedId = motion.targets[0]?.id ?? null;
 let program;
 let programError = '';
+let exportError = '';
 let traces = [];
 let playing = false;
 let elapsed = 0;
@@ -136,7 +137,7 @@ function renderRows() {
   $('target-up').disabled = index <= 0;
   $('target-down').disabled = index < 0 || index === motion.targets.length - 1;
   $('delete-target').disabled = index < 0;
-  $('update-target').disabled = index < 0;
+  updateSelectionCommands();
 }
 
 function compile() {
@@ -160,11 +161,9 @@ function compile() {
     $('program-status').classList.add('error');
     toast(programError, true);
   }
-  let exportError='';
+  exportError='';
   try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(false)).source;}
   catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
-  $('export-krl').disabled = Boolean(programError||exportError) || !motion.targets.length;
-  $('teach-target').disabled = !JOINTS.length || motion.targets.length >= 500;
   renderTransport();
   renderRows();
   renderOperations();
@@ -207,14 +206,40 @@ function moveTCP(pose) {
   solverStatus(`IK solved · ${(solution.positionError * 1000).toFixed(2)} mm residual`);
 }
 
+function robotFor(id) {
+  if (id && id === project.mechanismId) return project;
+  return project.libraryRobots?.find(instance => instance.id === id);
+}
+
+function renderRobotCenter() {
+  const robots = [...(project.mechanismId ? [project] : []), ...(project.libraryRobots ?? [])];
+  const activeId = motion === project ? project.mechanismId : motion.id;
+  $('robot-center-list').innerHTML = robots.map(robot => {
+    const id = robot === project ? project.mechanismId : robot.id;
+    const name = robot === project ? definition(project).name : robot.name;
+    return `<button type="button" data-center-robot="${escape(id)}" aria-pressed="${id === activeId}">${icon('robot')}<span>${escape(name)}</span></button>`;
+  }).join('');
+}
+
+function updateSelectionCommands() {
+  const selectedRobot = selection?.kind === 'robot' && robotFor(selection.id) === motion;
+  const robotCommandUnavailable = !JOINTS.length || !selectedRobot;
+  $('teach-target').disabled = robotCommandUnavailable || motion.targets.length >= 500;
+  $('set-start').disabled = robotCommandUnavailable;
+  $('update-target').disabled = robotCommandUnavailable || !selectedTarget();
+  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !motion.targets.length;
+  $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
+}
+
 function buildJog() {
  JOINTS=activeModel().joints;HOME=activeModel().home;
  const empty=!JOINTS.length;
- for(const id of ['home','set-start','apply-tcp','tool-length','tcp-tab','open-robot-center'])$(id).disabled=empty;
+ for(const id of ['home','apply-tcp','tool-length','tcp-tab','open-robot-center'])$(id).disabled=empty;
  $('cartesian-buttons').querySelectorAll('button').forEach(button=>button.disabled=empty);
  if(empty)$('robot-center').hidden=true;
  $('active-model').textContent=robotName();
- $('robot-center-model').textContent=robotName();
+ $('robot-center-model').textContent=empty ? '' : `Active robot · ${robotName()}`;
+ renderRobotCenter();
  $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>`<div class="joint-row"><label class="joint-label" for="joint-${i}"><strong>${escape(joint.name)}</strong><span>${joint.type==='prismatic'?'Linear':'Revolute'}</span><div class="joint-value"><input id="joint-${i}" data-joint="${i}" type="number" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint angle"><span>${joint.type==='prismatic'?'mm':'°'}</span></div></label><input id="slider-${i}" data-joint="${i}" class="joint-slider" type="range" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint slider"><div class="joint-limits"><span>${fixed(joint.min)}</span><span>${fixed(joint.max)}</span></div></div>`).join('');
 }
 buildJog();
@@ -376,16 +401,27 @@ $('export-krl').addEventListener('click', () => {
   toast('Draft KRL exported.');
 });
 for (const id of ['help']) $(id).addEventListener('click', () => { stop(); $('about-dialog').showModal(); });
-for (const name of ['iso', 'top', 'front']) $(`view-${name}`).addEventListener('click', () => {
+function setView(name) {
+  $('viewport-view').value = name;
+  for (const view of $('viewport-view').options) {
+    const button = $('view-' + view.value);
+    button.classList.toggle('selected', view.value === name);
+    button.setAttribute('aria-pressed', String(view.value === name));
+  }
   viewport?.fit(name);
-  for (const button of document.querySelectorAll('[id^=view-]')) button.classList.toggle('selected', button.id === `view-${name}`);
-});
+}
+
+for (const name of ['iso', 'top', 'front']) $('view-' + name).onclick = () => setView(name);
+$('viewport-view').onchange = event => setView(event.target.value);
+$('viewport-fit').onclick = () => setView($('viewport-view').value);
+$('viewport-fit-selection').onclick = () => viewport?.fitSelection(selection);
 for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], ['show-path', 'path'], ['show-grid', 'grid']]) {
   $(id).addEventListener('change', event => {
     if (!viewport) return;
     if (object === 'robot') {
       viewport.showRobotGraphics(event.target.checked);
       renderLive();
+      updateSelectionCommands();
       return;
     }
     viewport[object].visible = event.target.checked;
@@ -394,11 +430,15 @@ for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], 
 }
 document.addEventListener('keydown', event => {
   if ($('workspace').hidden || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-  if (event.key === 'Escape') { clearSelection(); return; }
+  if (event.key === 'Escape') {
+    if ($('selection-actions').matches(':popover-open')) return;
+    clearSelection();
+    return;
+  }
   if (event.target.closest('input,select,textarea,button')) return;
   if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
   if (event.key.toLowerCase() === 't') $('teach-target').click();
-  if (event.key.toLowerCase() === 'f') viewport?.fit();
+  if (event.key.toLowerCase() === 'f') setView($('viewport-view').value);
 });
 $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
@@ -431,12 +471,14 @@ function renderOperations() {
 const linkName = link => link === 0 ? 'Base link' : `Link ${link}`;
 
 function clearSelection() {
+  $('selection-actions').hidePopover();
   selection = null;
   viewport?.select(null);
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = true;
   $('link-properties').hidden = true;
   $('selection-properties').textContent = 'No object selected.';
+  updateSelectionCommands();
   renderObjects();
 }
 
@@ -469,6 +511,7 @@ function selectRobot(robot, link) {
     $('library-robot-name').value = robot.name;
     placementFields.forEach((key, index) => { $(`library-robot-${key}`).value = robot.pose[index]; });
   }
+  updateSelectionCommands();
   renderObjects();
 }
 
@@ -476,8 +519,7 @@ function handleViewportPick(target) {
   if (!target) return clearSelection();
   if (target.kind === 'location') return selectTarget(target.id);
   if (target.kind === 'asset') return selectObject(target.id, target.path);
-  const robot = target.id === project.mechanismId ? project
-    : project.libraryRobots?.find(instance => instance.id === target.id);
+  const robot = robotFor(target.id);
   if (robot) selectRobot(robot, target.link);
 }
 
@@ -493,6 +535,7 @@ function selectObject(id,path='') {
  }
  selection={kind:'asset',id,path:path==='0'?'':path};
  viewport?.select(selection);
+ updateSelectionCommands();
  renderObjects();
  const entry=viewport?.assets.get(id);const node=entry?.nodes.find(n=>n.path===path);
  $('selection-properties').textContent=`${node?.name??asset.name} · ${Math.round(asset.triangles??0).toLocaleString()} triangles${asset.metadata?` · JT ${asset.metadata.version}`:''}`;
@@ -561,7 +604,8 @@ async function replaceStudy(candidate) {
  if(!viewportAttempted){
   viewportAttempted=true;
   try{viewport=new Viewport($('viewport'),handleViewportPick);viewport.station.visible=false;viewport.grid.visible=false;
-   viewport.pickLevel=$('pick-level').value;}
+   viewport.pickLevel=$('pick-level').value;
+   viewport.onContextPick=showSelectionActions;}
   catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
  }
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
@@ -578,8 +622,9 @@ async function replaceStudy(candidate) {
  }
  $('project-name').value=project.name;$('tool-length').value=motion.toolLength;$('asset-properties').hidden=true;$('library-robot-properties').hidden=true;
  compile();renderLive();renderObjects();
- if (!JOINTS.length && robots.length) selectRobot(robots[0]);
- viewport?.resize();viewport?.fit();
+ if (JOINTS.length) selectRobot(project);
+ else if (robots.length) selectRobot(robots[0]);
+ viewport?.resize();setView('iso');
 }
 async function applyMechanism(model) {
  stop();
@@ -677,6 +722,74 @@ $('pick-level').onchange=event=>{
  }
 };
 $('operations-tree').onclick=event=>{const row=event.target.closest('[data-target]');if(row){selectTarget(row.dataset.target);renderOperations();}};
+function setObjectVisibility(target, visible) {
+  if (target.kind === 'robot') {
+    const robot = robotFor(target.id);
+    robot.visible = visible;
+    viewport?.updateLibraryRobot(robot, motion === robot);
+  } else {
+    const asset = project.geometry.find(entry => entry.id === target.id);
+    if (target.path) {
+      asset.hiddenNodes = asset.hiddenNodes.filter(path => path !== target.path);
+      if (!visible) asset.hiddenNodes.push(target.path);
+    } else asset.visible = visible;
+    viewport?.placeAsset(asset.id);
+  }
+  updateSelectionCommands();
+  persist();
+}
+
+function showSelectionActions(target, event) {
+  if (target.kind === 'location') return;
+  const anchor = event.target.getBoundingClientRect();
+  handleViewportPick(target);
+  const menu = $('selection-actions');
+  const actions = [];
+  if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
+  if (target.kind === 'robot') {
+    actions.push(['Open Robot Center', openRobotCenter]);
+    if (!$('teach-target').disabled) actions.push(['Teach location', () => $('teach-target').click()]);
+    if (target.link !== undefined) actions.push(['Select parent robot', () => selectRobot(robotFor(target.id))]);
+  }
+  const object = target.kind === 'robot' ? robotFor(target.id) : project.geometry.find(asset => asset.id === target.id);
+  const canHide = target.kind === 'asset' || (object !== project && target.link === undefined);
+  if (canHide && object) {
+    const visible = target.path ? !object.hiddenNodes.includes(target.path) : object.visible;
+    actions.push([visible ? 'Hide' : 'Show', () => {
+      setObjectVisibility(target, !visible);
+      renderObjects();
+    }]);
+  }
+  if (!actions.length) return;
+  $('selection-actions-title').textContent = $('selection-properties').textContent;
+  $('selection-actions-buttons').replaceChildren(...actions.map(([label, run]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = () => { menu.hidePopover(); run(); };
+    return button;
+  }));
+  const x = event.clientX || anchor.left;
+  const y = event.clientY || anchor.bottom;
+  menu.showPopover();
+  menu.style.left = `${Math.max(0, Math.min(x, innerWidth - menu.offsetWidth))}px`;
+  menu.style.top = `${Math.max(0, Math.min(y, innerHeight - menu.offsetHeight))}px`;
+  $('selection-actions-buttons').firstElementChild.focus();
+}
+
+$('object-tree').oncontextmenu = event => {
+  const local = event.target.closest('[data-local-robot]');
+  const robot = event.target.closest('[data-library-robot]');
+  const asset = event.target.closest('[data-asset]');
+  const target = local ? { kind: 'robot', id: project.mechanismId }
+    : robot ? { kind: 'robot', id: robot.dataset.libraryRobot, link: robot.hasAttribute('data-robot-link') ? Number(robot.dataset.robotLink) : undefined }
+    : asset ? { kind: 'asset', id: asset.dataset.asset, path: asset.dataset.path ?? '' }
+    : null;
+  if (!target) return;
+  event.preventDefault();
+  showSelectionActions(target, event);
+};
+
 $('object-tree').onclick=event=>{
  if (event.target.closest('[data-local-robot]')) { selectRobot(project); return; }
  const robotRow = event.target.closest('[data-library-robot]');
@@ -688,9 +801,7 @@ $('object-tree').onclick=event=>{
      renderObjects();
      $('object-tree').querySelector(`[data-library-robot="${CSS.escape(robot.id)}"] [data-expand-robot]`)?.focus();
    } else if (event.target.matches('[data-robot-visible]')) {
-     robot.visible = event.target.checked;
-     viewport?.updateLibraryRobot(robot, motion === robot);
-     persist();
+     setObjectVisibility({kind:'robot',id:robot.id},event.target.checked);
    } else {
      const link = robotRow.dataset.robotLink;
      selectRobot(robot, link === undefined ? undefined : Number(link));
@@ -704,8 +815,9 @@ $('object-tree').onclick=event=>{
  const asset=project.geometry.find(a=>a.id===row.dataset.asset);if(!asset)return;
  if(event.target.closest('[data-expand-file]')){expandedFiles.has(asset.id)?expandedFiles.delete(asset.id):expandedFiles.add(asset.id);renderObjects();}
  else if(event.target.closest('[data-expand-node]')){const key=asset.id+':'+row.dataset.path;expandedNodes.has(key)?expandedNodes.delete(key):expandedNodes.add(key);renderObjects();}
- else if(event.target.matches('[data-visible]')){asset.visible=event.target.checked;viewport?.placeAsset(asset.id);persist();}
- else if(event.target.matches('[data-node-visible]')){asset.hiddenNodes=asset.hiddenNodes.filter(p=>p!==row.dataset.path);if(!event.target.checked)asset.hiddenNodes.push(row.dataset.path);viewport?.placeAsset(asset.id);persist();}
+ else if(event.target.matches('[data-visible], [data-node-visible]')){
+  setObjectVisibility({kind:'asset',id:asset.id,path:row.dataset.path??''},event.target.checked);
+ }
  else selectObject(asset.id,row.dataset.path??'');
 };
 $('library-robot-form').onsubmit=event=>{
@@ -730,7 +842,16 @@ $('remove-library-robot').onclick=()=>{
  stop();
  viewport?.removeLibraryRobot(motion.id);
  project.libraryRobots = project.libraryRobots.filter(robot => robot !== motion);
- selectRobot(project.mechanismId ? project : project.libraryRobots[0] ?? project);
+ const nextRobot = project.mechanismId ? project : project.libraryRobots[0];
+ if (nextRobot) selectRobot(nextRobot);
+ else {
+   motion = project;
+   selectedId = null;
+   buildJog();
+   clearSelection();
+   compile();
+   renderLive();
+ }
  persist();
 };
 $('asset-apply').onclick=()=>{
@@ -752,8 +873,21 @@ for(const tab of document.querySelectorAll('[data-ribbon]'))tab.onclick=()=>{
  document.querySelectorAll('[data-tabs]').forEach(group=>{group.hidden=!group.dataset.tabs.split(' ').includes(tab.dataset.ribbon);});
 };
 document.querySelector('[data-ribbon=home]').click();
-$('open-robot-center').onclick=()=>{$('robot-center').hidden=false;};$('close-robot-center').onclick=()=>{$('robot-center').hidden=true;};
-$('fit-all').onclick=()=>viewport?.fit();
+function openRobotCenter() {
+  if (!JOINTS.length) return;
+  if (selection?.kind !== 'robot') selectRobot(motion);
+  $('robot-center').hidden = false;
+}
+$('open-robot-center').onclick = openRobotCenter;
+$('close-robot-center').onclick = () => { $('robot-center').hidden = true; };
+$('robot-center-list').onclick = event => {
+  const id = event.target.closest('[data-center-robot]')?.dataset.centerRobot;
+  const robot = robotFor(id);
+  if (!robot) return;
+  selectRobot(robot);
+  $('robot-center-list').querySelector(`[data-center-robot="${CSS.escape(id)}"]`)?.focus();
+};
+$('fit-all').onclick = () => setView($('viewport-view').value);
 for(const [id,klass] of [['objects-toggle','hide-objects'],['operations-toggle','hide-operations'],['path-toggle','hide-path']])$(id).onchange=e=>{$('desktop-grid').classList.toggle(klass,!e.target.checked);};
 function drag(handle,apply) {
  handle.addEventListener('pointerdown',event=>{
@@ -775,7 +909,7 @@ drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center'
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome)$('robot-center').hidden=true;
+ if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
