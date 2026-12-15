@@ -55,12 +55,15 @@ export class PlacementGizmo{
   this.clearPreview();this.entries=entries;
   // Share immutable geometry buffers. Use a capped set of ghost meshes; large
   // selections instead show an accurate transformed world bounding box.
+  let meshBudget=300,vertexBudget=600000;
   for(const entry of entries){
    const meshes=[];
    for(const object of entry.objects??[])object?.traverseVisible(mesh=>{if(mesh.isMesh&&this.viewport.meshDisplayed(mesh))meshes.push(mesh);});
    const group=new THREE.Group();group.matrixAutoUpdate=false;this.preview.add(group);
    entry.ghost=group;
-   if(meshes.length<=300&&meshes.reduce((n,m)=>n+(m.geometry.index?.count??m.geometry.attributes.position?.count??0),0)<=600000){
+   const vertices=meshes.reduce((n,m)=>n+(m.geometry.index?.count??m.geometry.attributes.position?.count??0),0);
+   if(meshes.length<=meshBudget&&vertices<=vertexBudget){
+    meshBudget-=meshes.length;vertexBudget-=vertices;
     for(const mesh of meshes){
      mesh.updateWorldMatrix(true,false);
      const ghost=new THREE.Mesh(mesh.geometry,this.material);ghost.matrixAutoUpdate=false;ghost.matrix.copy(mesh.matrixWorld);group.add(ghost);
@@ -120,7 +123,7 @@ export class PlacementGizmo{
   else if(kind==='plane')normal=axis.clone().cross(axisVectors[hit.axis[1]].clone().transformDirection(start)).normalize();
   else normal=ray.direction.clone().addScaledVector(axis,-ray.direction.dot(axis)).normalize();
   event.preventDefault();event.stopImmediatePropagation();
-  if(normal.lengthSq()<1e-10){this.callbacks.message('Choose a view where this handle is not edge-on.');return true;}
+  if(normal.lengthSq()<1e-10||Math.abs(normal.dot(ray.direction))<.025){this.callbacks.message('Choose a view where this handle is not edge-on.');return true;}
   const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin),point=ray.intersectPlane(plane,new THREE.Vector3());
   if(!point){this.callbacks.message('Choose a view where this handle is not edge-on.');return true;}
   this.drag={pointerId:event.pointerId,kind,axis,plane,point,origin,start};this.callbacks.begin();
@@ -131,7 +134,8 @@ export class PlacementGizmo{
  move(event){
   if(this.drag?.pointerId!==event.pointerId)return false;
   event.preventDefault();event.stopImmediatePropagation();
-  const d=this.drag,point=this.rayFor(event)?.intersectPlane(d.plane,new THREE.Vector3());if(!point)return true;
+  const d=this.drag,ray=this.rayFor(event);if(!ray||Math.abs(ray.direction.dot(d.plane.normal))<.025)return true;
+  const point=ray.intersectPlane(d.plane,new THREE.Vector3());if(!point)return true;
   let settings;try{settings=this.callbacks.settings();}catch(error){this.callbacks.message(error.message);return true;}let next;
   if(d.kind==='rotate'){
    const a=d.point.clone().sub(d.origin).normalize(),b=point.clone().sub(d.origin).normalize();

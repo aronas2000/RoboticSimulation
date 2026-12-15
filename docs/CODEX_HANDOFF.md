@@ -38,6 +38,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Robot Center and Teach Pendant](ROBOT_CENTER.md) adds a shared floating center/compact pendant, joint and six-axis Cartesian incremental or hold jogging, explicit jog reference systems, model-based limits and Jacobian diagnostics, and current-operation teaching. Simulated hold state is bounded and cancels on context changes; no hardware interface is present. Hosted pointer/keyboard acceptance remains outstanding.
 
+## PS-style UI/UX milestone 6
+
+[Placement Manipulator](PLACEMENT_MANIPULATOR.md) adds 3D axis, plane and rotation handles, independent pivot/reference/measurement frames, numerical transforms, tessellated point snapping and non-destructive placement previews. Accepted root placement changes have a dedicated guarded history; taught-location changes use path history and atomic IK validation. Hosted interactive checks remain outstanding.
+
 ## Architecture
 
 | Area | Entry points |
@@ -48,6 +52,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Placement Manipulator | `src/placement-model.js`, `src/placement-gizmo.js`, `src/placement-workspace.js`, `src/placement.css` |
 | Robot Center and Teach Pendant | `src/robot-jog.js`, `src/robot-center-workspace.js`, `src/robot-center.css` |
 | Professional Path Editor | `src/path-editor-model.js`, `src/path-editor-workspace.js`, `src/path-editor.css`, `src/cycle-time.js` |
 | Object and Operation Viewers | `src/tree-viewers.js`, `src/tree-layout.js`, `src/tree-viewers.css` |

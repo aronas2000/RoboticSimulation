@@ -1,5 +1,5 @@
 // Rigid placement math; metres internally, persisted XYZ in mm and ABC in degrees.
-import {Matrix4,Vector3,Quaternion,MathUtils} from 'three';
+import {Matrix4,Vector3,MathUtils} from 'three';
 import {matrixFromPose,poseFromMatrix,forward,inverse,poseDistance} from './robot.js';
 import {locationAssignment,toolArgument} from './frames.js';
 import {validateJoints} from './project.js';
@@ -33,11 +33,13 @@ export function relativePose(world,reference){return localPlacement(world,refere
 export function absolutePivot(values,reference){return worldPlacement(values,reference);}
 export function translatePivot(pivot,axis,mm){
  if(!Number.isFinite(mm))throw Error('Invalid translation.');
+ if(!axis?.isVector3||!axis.toArray().every(Number.isFinite)||axis.lengthSq()<1e-12)throw Error('Invalid translation axis.');
  const v=axis.clone().normalize().multiplyScalar(mm/1000);
  return pivot.clone().setPosition(translationOf(pivot).add(v));
 }
 export function rotatePivot(pivot,axis,degrees){
  if(!Number.isFinite(degrees))throw Error('Invalid rotation.');
+ if(!axis?.isVector3||!axis.toArray().every(Number.isFinite)||axis.lengthSq()<1e-12)throw Error('Invalid rotation axis.');
  return new Matrix4().makeRotationAxis(axis.clone().normalize(),MathUtils.degToRad(degrees)).multiply(pivot).setPosition(translationOf(pivot));
 }
 export function snapAmount(amount,step,enabled){

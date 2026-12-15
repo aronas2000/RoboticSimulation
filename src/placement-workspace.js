@@ -42,7 +42,7 @@ export class PlacementWorkspace{
  ensureGizmo(){
   const vp=this.getViewport();if(!vp)throw Error('Graphic Viewer unavailable.');
   if(!this.gizmo)this.gizmo=new PlacementGizmo(vp,{settings:()=>this.settings(),isSnapping:()=>this.snapping,snap:e=>this.snap(e),
-   begin:()=>{this.dragBase=this.session?.current.clone();},preview:(next,start)=>{if(this.session&&this.dragBase)this.setCurrent(deltaForPivot(start,next).multiply(this.dragBase));},end:()=>{this.dragBase=null;this.render();},message:m=>this.message(m,true)});
+   begin:()=>{this.dragBase=this.session?.current.clone();$('placement-apply').disabled=true;},preview:(next,start)=>{if(this.session&&this.dragBase)this.setCurrent(deltaForPivot(start,next).multiply(this.dragBase));},end:()=>{this.dragBase=null;this.render();},message:m=>this.message(m,true)});
  }
  open(){
   if(this.session)return;
@@ -79,8 +79,8 @@ export class PlacementWorkspace{
  axes(){const s=this.session;return $('placement-reference').value==='self'?s.current:s.frames.get($('placement-reference').value)?.matrix??new Matrix4();}
  relativeFrame(){return this.session.frames.get($('placement-relative-to').value)?.matrix??new Matrix4();}
  setCurrent(next){
-  try{rigidMatrix(next);poseValues(next).forEach(n=>{if(!Number.isFinite(n)||Math.abs(n)>1e8)throw Error('Placement outside supported coordinate range.');});this.session.current=next;this.render();}
-  catch(error){this.message(error.message,true);}
+  try{rigidMatrix(next);poseValues(next).forEach(n=>{if(!Number.isFinite(n)||Math.abs(n)>1e8)throw Error('Placement outside supported coordinate range.');});this.session.current=next;this.render();return true;}
+  catch(error){this.message(error.message,true);return false;}
  }
  numeric(relative){
   if(!this.session)return;
@@ -89,8 +89,10 @@ export class PlacementWorkspace{
   try{
    if(raw.some(v=>!v.trim()))throw Error('Enter all six coordinates.');
    const values=raw.map(Number);
-   this.setCurrent(relative?relativeIncrement(this.session.current,this.axes(),values):absolutePivot(values,this.relativeFrame()));
-   if(relative)for(const key of fields)$(prefix+key).value='0';
+   if(this.setCurrent(relative?relativeIncrement(this.session.current,this.axes(),values):absolutePivot(values,this.relativeFrame()))){
+    if(relative)for(const key of fields)$(prefix+key).value='0';
+    this.message('Candidate placement updated. Apply commits the preview.');
+   }
   }catch(error){this.message(error.message,true);}
  }
  snap(event){
@@ -98,7 +100,7 @@ export class PlacementWorkspace{
   try{
    const point=this.captureSnap(event,this.session);
    if(!point)throw Error('Pick a visible geometry point outside the manipulated objects.');
-   this.snapping=false;this.setCurrent(snapPivot(this.session.current,point));this.message('Pivot snapped to the picked geometry point.');
+   this.snapping=false;if(this.setCurrent(snapPivot(this.session.current,point)))this.message('Pivot snapped to the picked geometry point.');
   }catch(error){this.message(error.message,true);}
  }
  reset(){if(this.session){this.gizmo?.release();this.dragBase=null;this.snapping=false;this.session.current=this.session.original.clone();this.render();this.message('Original placement restored in preview.');}}
@@ -120,6 +122,7 @@ export class PlacementWorkspace{
  apply(){
   const s=this.session;if(!s||this.gizmo?.drag)return;
   try{
+   this.settings();
    if(!this.valid(s))throw Error('Selection or engineering context changed. Reopen Placement Manipulator.');
    const delta=deltaForPivot(s.original,s.current);
    if(!placementChanged(s.original,s.current))return;
@@ -130,6 +133,7 @@ export class PlacementWorkspace{
  }
  close(notify=true){
   this.session=null;this.snapping=false;this.dragBase=null;this.gizmo?.hide();$('placement-panel').hidden=true;
+  for(const key of fields)$('placement-delta-'+key).value='0';
   this.refresh();if(notify)this.onChange();
  }
  cancel(){if(this.session)this.close();}

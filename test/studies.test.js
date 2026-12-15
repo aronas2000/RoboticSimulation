@@ -7,6 +7,7 @@ import { createBlankStudy, createKukaStudy, createDemo, upgradeProject, validate
 import { StudySession } from '../src/study-session.js';
 import { createLibraryRobot, libraryRobotModel, robotResource, ROBOT_RESOURCES } from '../src/library.js';
 import { forward } from '../src/robot.js';
+import {poseMatrix,worldPlacement,planObjectPlacement} from '../src/placement-model.js';
 import { exportKRL } from '../src/krl.js';
 import {editTreeLayout,folderOf,pruneTreeLayout} from '../src/tree-layout.js';
 
@@ -627,4 +628,33 @@ test('viewer folders and compound operations persist, validate and remap across 
  const after=(await request(endpoint)).body.document;
  assert.equal(after.treeLayout.operations.members.length,1);assert.equal(after.treeLayout.objects.members.length,0);
  assert.equal(after.treeLayout.operations.folders.length,2);
+});
+
+test('accepted robot and flange-relative equipment placements persist and duplicate without changing resource ownership',async()=>{
+ const {request,env}=fixture(),bytes=new Uint8Array([2,6,8]),assetRef=await hash(bytes);
+ const uploaded=await worker.fetch(new Request('https://simulation.test/api/assets/'+assetRef,{method:'PUT',headers:{'oai-authenticated-user-id':'owner-a','Content-Length':String(bytes.length)},body:bytes}),env);
+ assert.equal(uploaded.status,201);
+ const resource=ROBOT_RESOURCES[0],a=createLibraryRobot(resource,[]),b=createLibraryRobot(resource,[a]);
+ const document=upgradeStudyPaths({...createBlankStudy('Placement cell'),version:4,libraryRobots:[a,b]});
+ const [ra,rb]=document.libraryRobots;
+ document.geometry=[{id:'fixture',name:'Gripper',format:'glb',assetRef,units:'mm',upAxis:'Y',position:[0,0,100],rotation:[0,0,0],visible:true,hiddenNodes:[],attachment:{robotId:rb.id}}];
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const url='/studies/'+created.body.study.id,opened=(await request(url)).body.document;
+ const [first,second]=opened.libraryRobots,asset=opened.geometry[0];
+ const parent=forward(second.currentJoints,0,libraryRobotModel(second)).flange;
+ const beforePath=structuredClone(first.paths),beforeSecond=structuredClone(second);
+ const entries=[{ref:{kind:'robot',id:first.id},signature:'robot',world:poseMatrix(first.pose),parent:poseMatrix([0,0,0,0,0,0])},
+ {ref:{kind:'asset',id:asset.id},signature:'tool',world:worldPlacement([...asset.position,...asset.rotation],parent),parent,parentRobotId:second.id}];
+ const [r,g]=planObjectPlacement(entries,poseMatrix([100,30,-20,15,0,0]));
+ first.pose=r.pose;asset.position=g.pose.slice(0,3);asset.rotation=g.pose.slice(3);
+ assert.equal((await request(url,'PUT',{document:opened,baseRevision:1})).status,200);
+ const saved=(await request(url)).body.document;
+ assert.deepEqual(saved.libraryRobots[0].pose,r.pose);assert.deepEqual(saved.libraryRobots[0].paths,beforePath);
+ assert.deepEqual(saved.libraryRobots[1],beforeSecond);
+ assert.deepEqual(saved.geometry[0].position,g.pose.slice(0,3));assert.deepEqual(saved.geometry[0].rotation,g.pose.slice(3));
+ assert.equal(saved.geometry[0].attachment.robotId,second.id);assert.equal(saved.geometry[0].assetRef,assetRef);assert.equal(saved.geometry[0].upAxis,'Y');
+ const copy=duplicateStudy(saved,'Placement copy');
+ assert.deepEqual(copy.libraryRobots[0].pose,saved.libraryRobots[0].pose);
+ assert.deepEqual(copy.geometry[0].position,saved.geometry[0].position);assert.equal(copy.geometry[0].attachment.robotId,copy.libraryRobots[1].id);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
 });
