@@ -2,11 +2,17 @@ import { definition } from './models.js';
 import { forward, inverse, interpolatePose, poseDistance } from './robot.js';
 import { locationAssignment, toolArgument } from './frames.js';
 
-export function compileProgram(project) {
+export const MAX_LIN_SEGMENT_STEPS = 3000;
+export const MAX_LIN_PROGRAM_STEPS = 30000;
+export class MotionCompileError extends Error {
+  constructor(message, details) { super(message); this.name='MotionCompileError'; Object.assign(this,details); }
+}
+export function compileProgram(project, {maxSolverSteps=MAX_LIN_PROGRAM_STEPS} = {}) {
   const model=definition(project);
   let previous = [...project.startJoints];
   let time = 0;
   const segments = [];
+  let solverSteps=0;
   for (const target of project.targets) {
     const tool=toolArgument(project,locationAssignment(target).toolId);
     const a = forward(previous, tool, model).tcp;
@@ -20,12 +26,19 @@ export function compileProgram(project) {
     } else {
       const { distance, angle } = poseDistance(a, b);
       const count = Math.max(2, Math.ceil(distance / 0.008), Math.ceil(angle / 0.025));
+      if(!Number.isFinite(count)||count>MAX_LIN_SEGMENT_STEPS||solverSteps+count>maxSolverSteps){
+        throw new MotionCompileError('“'+target.name+'”: LIN sampling budget exceeded. Shorten the path or split the move.',{code:'sampling-limit',targetId:target.id,solverSteps});
+      }
       samples = [[...previous]];
       let seed = [...previous];
       for (let i = 1; i <= count; i++) {
+        solverSteps++;
         const solution = inverse(interpolatePose(a, b, i / count), seed, tool, model);
         if (!solution.ok || solution.joints.some((q, j) => Math.abs(q - seed[j]) > 25)) {
-          throw new Error(`“${target.name}”: LIN path cannot be solved continuously. Use PTP or add an intermediate target.`);
+          throw new MotionCompileError('“'+target.name+'”: LIN path cannot be solved continuously. Use PTP or add an intermediate target.',{
+            code:solution.ok?'joint-discontinuity':'lin-unresolved',targetId:target.id,fraction:i/count,solverSteps,
+            positionErrorMm:solution.positionError*1000,angleErrorDeg:solution.angleError*180/Math.PI,
+          });
         }
         seed = solution.joints;
         samples.push(seed);
@@ -40,7 +53,7 @@ export function compileProgram(project) {
     previous = [...samples.at(-1)];
     time += duration;
   }
-  return { segments, duration: time, model, startJoints: [...project.startJoints] };
+  return { segments, duration: time, model, startJoints: [...project.startJoints], solverSteps };
 }
 
 export function sampleProgram(program, time) {
