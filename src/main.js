@@ -1,6 +1,7 @@
 import './style.css';
 import './welcome.css';
 import './theme.css';
+import './workspace.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -14,6 +15,7 @@ import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
+import { bindRibbonTabs, trackDrag, WorkspaceLayout } from './workspace-layout.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -458,9 +460,19 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.target.closest('input,select,textarea,button')) return;
-  if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
-  if (event.key.toLowerCase() === 't') $('teach-target').click();
-  if (event.key.toLowerCase() === 'f') setView($('viewport-view').value);
+  if (event.code === 'Space') {
+    event.preventDefault();
+    togglePlayback();
+    return;
+  }
+  const command = {
+    t: 'teach-target', r: 'open-robot-center', v: 'focus-viewport',
+    f: event.shiftKey ? 'viewport-fit-selection' : 'viewport-fit',
+  }[event.key.toLowerCase()];
+  if (command) {
+    event.preventDefault();
+    $(command).click();
+  }
 });
 $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
@@ -1065,11 +1077,8 @@ $('asset-remove').onclick=async()=>{
  dropPickReference('asset', id);
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);clearSelection();persist();
 };
-for(const tab of document.querySelectorAll('[data-ribbon]'))tab.onclick=()=>{
- document.querySelectorAll('[data-ribbon]').forEach(b=>b.classList.toggle('active',b===tab));
- document.querySelectorAll('[data-tabs]').forEach(group=>{group.hidden=!group.dataset.tabs.split(' ').includes(tab.dataset.ribbon);});
-};
-document.querySelector('[data-ribbon=home]').click();
+bindRibbonTabs();
+
 function openRobotCenter() {
   if (!JOINTS.length) return;
   if (selection?.kind !== 'robot') selectRobot(motion);
@@ -1080,10 +1089,12 @@ function openRobotCenter() {
 function fitRobotCenter() {
   const panel = $('robot-center');
   if (panel.hidden) return;
-  const bottom = $('viewport').getBoundingClientRect().bottom - 8;
-  const top = Math.max(34, Math.min(panel.getBoundingClientRect().top, bottom - 150));
+  const bottom = Math.min(innerHeight, $('viewport').getBoundingClientRect().bottom) - 8;
+  const bounds = panel.getBoundingClientRect();
+  const top = Math.max(34, Math.min(bounds.top, bottom - 150));
   panel.style.top = `${top}px`;
-  panel.style.maxHeight = `${bottom - top}px`;
+  panel.style.maxHeight = `${Math.max(150, bottom - top)}px`;
+  if (panel.style.left) panel.style.left = `${Math.max(0, Math.min(bounds.left, innerWidth - bounds.width))}px`;
 }
 new ResizeObserver(fitRobotCenter).observe($('viewport'));
 
@@ -1097,24 +1108,17 @@ $('robot-center-list').onclick = event => {
   $('robot-center-list').querySelector(`[data-center-robot="${CSS.escape(id)}"]`)?.focus();
 };
 $('fit-all').onclick = () => setView($('viewport-view').value);
-for(const [id,klass] of [['objects-toggle','hide-objects'],['operations-toggle','hide-operations'],['path-toggle','hide-path']])$(id).onchange=e=>{$('desktop-grid').classList.toggle(klass,!e.target.checked);};
-function drag(handle,apply) {
- handle.addEventListener('pointerdown',event=>{
-  if(event.target.closest('button'))return;
-  const origin=[event.clientX,event.clientY];handle.setPointerCapture(event.pointerId);
-  const move=e=>apply(e.clientX-origin[0],e.clientY-origin[1],false);
-  const end=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',end);apply(0,0,true);};
-  handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',end);
- });
-}
-for(const [id,variable,dimension] of [['resize-operations','--ops-width','width'],['resize-objects','--objects-width','width'],['resize-path','--path-height','height']]) {
- let initial;
- $(id).addEventListener('pointerdown',()=>{initial=parseFloat(getComputedStyle($('desktop-grid')).getPropertyValue(variable));});
- drag($(id),(dx,dy,end)=>{if(!end)$('desktop-grid').style.setProperty(variable,`${Math.max(130,Math.min(dimension==='height'?500:500,initial+(dimension==='height'?-dy:dx)))}px`);});
-}
-let panelOrigin;
-$('robot-center').firstElementChild.addEventListener('pointerdown',()=>{const r=$('robot-center').getBoundingClientRect();panelOrigin=[r.left,r.top];});
-drag($('robot-center').firstElementChild,(dx,dy,end)=>{if(!end){$('robot-center').style.left=`${Math.max(0,Math.min(innerWidth-260,panelOrigin[0]+dx))}px`;$('robot-center').style.top=`${Math.max(34,Math.min(innerHeight-100,panelOrigin[1]+dy))}px`;$('robot-center').style.right='auto';fitRobotCenter();}});
+const robotPanel = $('robot-center');
+new WorkspaceLayout(() => {
+  for (const property of ['left', 'right', 'top', 'max-height']) robotPanel.style.removeProperty(property);
+  fitRobotCenter();
+});
+trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect(), (origin, dx, dy) => {
+  robotPanel.style.left = `${Math.max(0, Math.min(innerWidth - origin.width, origin.left + dx))}px`;
+  robotPanel.style.top = `${Math.max(34, origin.top + dy)}px`;
+  robotPanel.style.right = 'auto';
+  fitRobotCenter();
+});
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
