@@ -547,8 +547,8 @@ test('controller profiles, frame mappings and KRL metadata persist through Study
 test('equipment attachments and component positions persist with private geometry and remap on Save As',async()=>{
  const {request,env}=fixture();
  const bytes=new Uint8Array([7,9,12]),assetRef=await hash(bytes);
- const uploaded=await worker.fetch(new Request('https://simulation.test/api/assets/'+assetRef,{method:'PUT',headers:{'oai-authenticated-user-id':'owner-a','Content-Type':'application/octet-stream'},body:bytes}),env);
- assert.ok(uploaded.ok);
+ const uploaded=await worker.fetch(new Request('https://simulation.test/api/assets/'+assetRef,{method:'PUT',headers:{'oai-authenticated-user-id':'owner-a','Content-Length':String(bytes.length)},body:bytes}),env);
+ assert.equal(uploaded.status,201);
  const resource=ROBOT_RESOURCES[0],a=createLibraryRobot(resource,[]),b=createLibraryRobot(resource,[a]);
  const document=upgradeStudyPaths({...createBlankStudy('Tool cell'),version:4,libraryRobots:[a,b]});
  const geometry=(id,robot,value)=>({id,name:id,format:'glb',assetRef,units:'mm',upAxis:'Z',position:[0,0,100],rotation:[0,0,0],visible:true,hiddenNodes:[],attachment:{robotId:robot.id},equipment:{category:'tool',joints:[{id:'jaw',name:'Jaw',path:'0/0',type:'prismatic',axis:[1,0,0],pivot:[0,0,0],min:0,max:50,value}]}});
