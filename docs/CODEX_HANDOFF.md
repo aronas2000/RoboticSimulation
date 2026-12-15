@@ -42,6 +42,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Placement Manipulator](PLACEMENT_MANIPULATOR.md) adds 3D axis, plane and rotation handles, independent pivot/reference/measurement frames, numerical transforms, tessellated point snapping and non-destructive placement previews. Accepted root placement changes have a dedicated guarded history; taught-location changes use path history and atomic IK validation. Hosted interactive checks remain outstanding.
 
+## PS-style UI/UX milestone 7
+
+[Advanced Docking and Workspace Customization](WORKSPACE_DOCKING.md) adds docked, floating, tabbed and auto-hide live viewers, independent Properties, saved layout profiles and configurable Graphic Viewer toolbar groups. No Study schema changes. Hosted interaction acceptance remains outstanding.
+
 ## Architecture
 
 | Area | Entry points |
@@ -52,6 +56,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Advanced Docking | `src/docking-model.js`, `src/workspace-layout.js`, `src/docking.css` |
 | Placement Manipulator | `src/placement-model.js`, `src/placement-gizmo.js`, `src/placement-workspace.js`, `src/placement.css` |
 | Robot Center and Teach Pendant | `src/robot-jog.js`, `src/robot-center-workspace.js`, `src/robot-center.css` |
 | Professional Path Editor | `src/path-editor-model.js`, `src/path-editor-workspace.js`, `src/path-editor.css`, `src/cycle-time.js` |
