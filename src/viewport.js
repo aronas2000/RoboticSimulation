@@ -173,7 +173,7 @@ export class Viewport {
         const start = rightStart;
         rightStart = null;
         if (start && !panning && Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 4) {
-          const target = this.pickAt(event, true);
+          const target = this.pickAt(event, true, true);
           if (target) this.onContextPick?.(target, event);
         }
         return;

@@ -13,3 +13,5 @@ TCP coordinates are relative to the robot flange; named base coordinates are rel
 
 ## Acceptance
 Test coincident/collinear rejection, normalized component orientation, scale and reflection/shear rejection, parent-local/world conversion including rotated robot placement and ABC singularity, active robot preservation, preview/cancel, save/reopen/duplicate and regression tests. Browser interaction and hosted validation remain separate.
+
+A context-menu invocation uses the actual clicked geometry reference when available; object-tree invocations start without an implicit pick. Current-TCP mode refreshes its preview when the robot pose changes and requires a new save action if the change is first detected at commit time.

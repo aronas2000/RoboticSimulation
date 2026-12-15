@@ -1924,7 +1924,7 @@ function showSelectionActions(target, event) {
   handleViewportPick(target);
   const actions = [];
   if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
-  if(JOINTS.length&&viewport)actions.push(['Construct TCP / base frame',()=>openFrameBuilder({kind:target.kind==='asset'?'base':'tool',reference:project.pickReference})]);
+  if(JOINTS.length&&viewport)actions.push(['Construct TCP / base frame',()=>openFrameBuilder({kind:target.kind==='asset'?'base':'tool',reference:target.reference})]);
   if (target.kind === 'robot') {
     actions.push(['Open Robot Center', openRobotCenter]);
     if(eligibleEquipment().length)actions.push(['Equipment manager',()=>openEquipmentManager()]);
@@ -2594,6 +2594,14 @@ function frameBuilderError(message){
  $('frame-builder-error').textContent=message;$('frame-builder-error').hidden=false;
  $('frame-builder-save').disabled=true;
 }
+function refreshFrameConstructionContext(next){
+ const current=$('frame-builder-method').value==='current';
+ frameDraft.points=[];frameDraft.captureIndex=current?null:0;frameDraft.context=next;
+ renderFrameBuilder();
+ if(current){
+  $('frame-builder-instruction').textContent='Current TCP updated. Review the refreshed preview before saving.';
+ }else frameBuilderError('Robot or equipment placement changed. Capture points again.');
+}
 function checkFrameConstructionContext(){
  if(!frameDraft)return;
  if(frameDraft.owner!==motion||!activePath.id){closeFrameBuilder();return;}
@@ -2601,19 +2609,17 @@ function checkFrameConstructionContext(){
  const now=performance.now();
  if(now-frameDraft.lastContextCheck<200)return;
  frameDraft.lastContextCheck=now;
- if(frameDraft.context!==constructionContext()){
-   frameDraft.points=[];frameDraft.captureIndex=0;frameDraft.context=constructionContext();
-   renderFrameBuilder();
-   frameBuilderError('Robot or equipment placement changed. Capture points again.');
- }
+ const next=constructionContext();
+ if(frameDraft.context!==next)refreshFrameConstructionContext(next);
 }
 function ensureFrameContext(){
  if(!frameDraft)return false;
  if(frameDraft.owner!==motion||!activePath.id){closeFrameBuilder();return false;}
  const next=constructionContext();
  if(next!==frameDraft.context){
-  frameDraft.points=[];frameDraft.captureIndex=0;frameDraft.context=next;
-  renderFrameBuilder();frameBuilderError('Robot or equipment placement changed. Capture points again.');return false;
+  refreshFrameConstructionContext(next);
+  // Do not commit a pose the user has not yet reviewed.
+  return false;
  }
  return true;
 }
