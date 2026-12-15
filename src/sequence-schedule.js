@@ -48,7 +48,7 @@ export function compileSequence(sequence,operations,{compile=compileProgram}={})
   const s=graph.byId.get(id),pred=graph.predecessors.get(id),lanePrev=priorByStep.get(id);
   const laneReady=lanePrev?times.get(lanePrev).end:0;
   let ready=0,driver=null;
-  for(const dep of pred.keys()){const end=times.get(dep).end;if(end>ready+EPS||driver===null){ready=end;driver=dep;}}
+  for(const dep of pred.keys()){const end=times.get(dep).end;if(end>ready||driver===null){ready=end;driver=dep;}}
   const key=s.kind==='operation'?ownerKey(s.robotId,s.pathId):null;
   const length=s.kind==='operation'?programs.get(key).duration:s.kind==='wait'?s.seconds:0;
   const start=ready+s.delay,end=start+length;
