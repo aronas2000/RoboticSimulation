@@ -7,3 +7,11 @@
 #context-current,#context-selection,#context-robot,#context-frame,#context-simulation-name,#context-guard{max-width:220px;overflow:hidden;text-overflow:ellipsis}
 #context-current,#context-clock{color:var(--cyan)}#context-timeline{flex:1 1 130px;min-width:80px;accent-color:var(--cyan)}#context-clock{font-variant-numeric:tabular-nums;white-space:nowrap}#context-guard{color:var(--muted);font-size:10px}
 @media(max-width:760px){#context-timeline{flex:0 0 120px}.context-row{min-height:30px}}
+
+/* Preserve explicit grid when adding the permanent transport row. */
+#workspace{grid-template-rows:30px 98px auto minmax(0,1fr) 24px}
+#workspace.compact-ribbon{grid-template-rows:30px 60px auto minmax(0,1fr) 24px}
+@media(max-width:1100px){#workspace:not(.compact-ribbon){grid-template-rows:32px 88px auto minmax(0,1fr) 28px}}
+#engineering-context-bar{grid-row:3;overflow:hidden}
+#workspace > #desktop-grid{grid-row:4}
+#workspace > .status-bar{grid-row:5}

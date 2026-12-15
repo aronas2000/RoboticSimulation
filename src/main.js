@@ -560,6 +560,7 @@ function resetLocationSelection() {
 }
 
 function applyLocationSelection(ids, primary, anchor = primary) {
+  sequenceWorkspace?.stopPreview();
   placement?.cancel();
   robotCenter?.stop('Location selection changed');
   selectedIds = new Set(activePath.targets.filter(target => ids.includes(target.id)).map(target => target.id));
@@ -603,7 +604,7 @@ function selectTarget(id, reveal = true, modifiers = {}) {
 
 function selectOwnedLocation(owner,id,reveal=false,modifiers={}){
  const robot=robotFor(owner?.robotId),path=robot?.paths.find(p=>p.id===owner.pathId);
- if(!path?.targets.some(t=>t.id===id)||studies?.busy||frameDraft||pathPickDraft)return false;
+ if(!path?.targets.some(t=>t.id===id)||studies?.busy||frameDraft||pathPickDraft||document.querySelector('dialog[open]'))return false;
  sequenceWorkspace?.stopPreview();
  if(!sameOwner(owner,locationOwner()))selectRobot(robot,undefined,path.id);
  selectTarget(id,reveal,modifiers);return true;
@@ -1398,9 +1399,8 @@ document.addEventListener('keydown', event => {
     applyLocationSelection(ids,ids.at(-1),ids[0]);
     renderRows();renderOperations();redrawPath();return;
   }
-  let id=shortcutCommand(event,{workspace,editingText,buttonFocused,locationSelected:selection?.kind==='location',
+  const id=shortcutCommand(event,{workspace,editingText,buttonFocused,locationSelected:selection?.kind==='location',
     locationContext:selection?.kind==='location'||Boolean(event.target.closest?.('#path-editor,#operations-tree'))});
-  if(id==='play'&&simulationRouter)id='context-play';
   if(!id||!commandRegistry)return;
   // File accelerators retain the application's existing browser override.
   // Other unavailable commands do not swallow normal browser editing.
@@ -1620,6 +1620,7 @@ function selectSceneTargets(targets,modifiers={}){
  renderRows();renderOperations();redrawPath();renderObjects();updateSelectionCommands();
 }
 function selectedViewerTargets(){
+ if(engineeringContext){const c=engineeringContext.read();return c.selection.kind==='locations'?c.selection.locationIds.map(id=>({kind:'location',id,...c.currentOperation})):c.selection.objects;}
  if(selection?.kind==='location')return [...selectedIds].map(id=>({kind:'location',id,...locationOwner()}));
  return sceneSelections;
 }
@@ -1715,8 +1716,8 @@ async function replaceStudy(candidate) {
  resetCollisionState();
  simulationRouter?.reset();
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;sceneSelections=[];
- treeViewers?.reset();pathEditor?.reset();sequenceWorkspace?.reset();
- activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
+ activePath=project.paths[0]??emptyPath;resetLocationSelection();
+ treeViewers?.reset();pathEditor?.reset();sequenceWorkspace?.reset();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
  buildJog();await viewport?.setModel(definition(project), project.mechanismId);
@@ -3079,12 +3080,12 @@ sequenceWorkspace=new SequenceWorkspace({
 // single-operation engine or the scene-only sequence preview.
 simulationRouter=new SimulationRouter({
  operation:{
-  read:()=>({available:!!program?.segments.length,duration:program?.duration??0,start:playbackRange?.start,end:playbackRange?.end,time:elapsed,playing,name:activePath.name??'',targetId:activeTarget,phase:simulationPhase,guard:$('simulation-pause-collision').checked?'Continuous scan guard enabled':'Model-based motion'}),
+  read:()=>({available:!!program?.segments.length,duration:program?.duration??0,start:playbackRange?.start,end:playbackRange?.end,time:elapsed,playing,name:activePath.name??'',targetId:activeTarget,phase:playing?'Playing':simulationPhase==='idle'?'Ready':elapsed>=(playbackRange?.end??program?.duration??0)-1e-7?'Complete':'Paused',guard:$('simulation-pause-collision').checked?'Continuous scan guard enabled':'Model-based motion'}),
   toggle:togglePlayback,seek:seekSimulation,step:direction=>{if(program)seekSimulation(stepTime(program,elapsed,direction,playbackRange));},stop,reset:resetPlayback,
   setRate:rate=>{$('playback-rate').value=String(rate);$('simulation-rate').value=String(rate);}
  },
  sequence:{
-  read:()=>({available:!!sequenceWorkspace.plan,canBuild:!!sequenceWorkspace.sequence.steps.length&&!sequenceWorkspace.job,duration:sequenceWorkspace.plan?.duration??0,time:sequenceWorkspace.time,playing:sequenceWorkspace.playing,previewing:sequenceWorkspace.previewing,name:'Cell sequence',phase:sequenceWorkspace.job?'Compiling':sequenceWorkspace.plan?'Ready':'Unscheduled',guard:'Visual preview · not coordinated collision verified'}),
+  read:()=>({available:!!sequenceWorkspace.plan,canBuild:!!sequenceWorkspace.sequence.steps.length&&!sequenceWorkspace.job,duration:sequenceWorkspace.plan?.duration??0,time:sequenceWorkspace.time,playing:sequenceWorkspace.playing,previewing:sequenceWorkspace.previewing,name:'Cell sequence',phase:sequenceWorkspace.job?'Compiling':sequenceWorkspace.playing?'Playing':sequenceWorkspace.previewing?'Paused':sequenceWorkspace.plan?'Ready':'Unscheduled',guard:'Visual preview · not coordinated collision verified',reason:sequenceWorkspace.previewing?'':sequencePreviewReason()}),
   toggle:()=>sequenceWorkspace.toggle(),seek:time=>{sequenceWorkspace.playing=false;sequenceWorkspace.seek(time);},step:direction=>sequenceWorkspace.seekBoundary(direction),
   stop:()=>sequenceWorkspace.stopPreview(),reset:()=>sequenceWorkspace.stopPreview(),setRate:rate=>{$('sequence-rate').value=String(rate);}
  }

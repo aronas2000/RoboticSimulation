@@ -52,7 +52,7 @@ export const COMMANDS=Object.freeze([
  {"id":"location-reverse","label":"Reverse Order","category":"Edit Locations","icon":"reverse","description":"Reverse selected locations","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"location-offset","label":"Offset Locations","category":"Edit Locations","icon":"axes","description":"Apply Cartesian offset to selected locations","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"open-simulation","label":"Simulation Player","category":"Playback","icon":"play","description":"Open cycle time and playback viewer","scope":"workspace","shortcuts":[],"aliases":["simulation-tab"],"kind":"button"},
- {"id":"play","label":"Play / Pause","category":"Playback","icon":"play","description":"Play or pause active simulation","scope":"workspace","shortcuts":["Space"],"aliases":["simulation-play"],"kind":"button","dynamic":"aria"},
+ {"id":"play","label":"Play / Pause","category":"Playback","icon":"play","description":"Play or pause the current robotic operation","scope":"workspace","shortcuts":[],"aliases":["simulation-play"],"kind":"button","dynamic":"aria"},
  {"id":"reset-playback","label":"Reset Playback","category":"Playback","icon":"reset","description":"Stop and return to start","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"simulation-full","label":"Play Operation","category":"Playback","icon":"play","description":"Play entire active operation from start","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"simulation-selected","label":"Play Selected Location","category":"Playback","icon":"play","description":"Play selected inbound move","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
@@ -138,7 +138,7 @@ export const COMMANDS=Object.freeze([
  {"id":"sequence-play","label":"Play Cell Sequence","category":"Sequence","icon":"play","description":"Play or pause coordinated visual sequence preview","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"sequence-stop","label":"Stop Cell Sequence","category":"Sequence","icon":"reset","description":"Stop preview and restore authored poses","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"}
 ,
- {"id":"context-play","label":"Play / Pause Simulation","category":"Unified Simulation","icon":"play","description":"Play or pause the selected simulation scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button","dynamic":"aria"},
+ {"id":"context-play","label":"Play / Pause Simulation","category":"Unified Simulation","icon":"play","description":"Play or pause the selected simulation scope","scope":"workspace","shortcuts":["Space"],"aliases":[],"kind":"button","dynamic":"aria"},
  {"id":"context-stop","label":"Stop / Reset Simulation","category":"Unified Simulation","icon":"reset","description":"Reset the selected simulation scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"context-prev","label":"Previous Simulation Boundary","category":"Unified Simulation","icon":"left","description":"Seek to the preceding boundary in the selected scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
  {"id":"context-next","label":"Next Simulation Boundary","category":"Unified Simulation","icon":"right","description":"Seek to the next boundary in the selected scope","scope":"workspace","shortcuts":[],"aliases":[],"kind":"button"},
@@ -185,7 +185,7 @@ export function shortcutCommand(event,{editingText=false,buttonFocused=false,loc
  if(!workspace||editingText)return null;
  if(key==='delete'&&locationSelected)return 'delete-target';
  if(buttonFocused)return null;
- if(event.code==='Space')return 'play';
+ if(event.code==='Space')return 'context-play';
  if(key==='f')return event.shiftKey?'viewport-fit-selection':'fit-all';
  if(event.shiftKey)return null;
  return {t:'teach-target',r:'open-robot-center',v:'ribbon-focus-viewport'}[key]??null;

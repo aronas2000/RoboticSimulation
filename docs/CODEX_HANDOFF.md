@@ -50,6 +50,10 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 
 [Sequence Editor](SEQUENCE_EDITOR.md) adds Study-owned operation references, deterministic multi-robot scheduling, waits and one-shot events, dependency/deadlock checks, a dockable Gantt timeline and scene-only coordinated preview. Schedule compilation is worker-based. Coordinated collision verification and hosted interactive acceptance remain outstanding.
 
+## PS-style UI/UX milestone 9
+
+[Unified Engineering Context and Simulation Architecture](ENGINEERING_CONTEXT.md) introduces an immutable session context consumed by the viewers and a persistent transport with explicit operation/cell-sequence scope, shared speed, scope-aware play/stop/seek/step, and ownership-aware cross-operation location selection. Existing Study state, path motion validation and non-destructive sequence preview are retained. Hosted acceptance and private Sites deployment are separate from GitHub CI.
+
 ## Architecture
 
 | Area | Entry points |
@@ -60,6 +64,7 @@ The ribbon is now generated from a shared command catalog. See [Ribbon and comma
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Engineering context and transport | `src/engineering-context.js`, `src/engineering-workspace.js`, `src/engineering-context.css` |
 | Sequence Editor | `src/sequence-model.js`, `src/sequence-schedule.js`, `src/sequence-workspace.js`, `src/sequence-worker.js`, `src/sequence.css` |
 | Advanced Docking | `src/docking-model.js`, `src/workspace-layout.js`, `src/docking.css` |
 | Placement Manipulator | `src/placement-model.js`, `src/placement-gizmo.js`, `src/placement-workspace.js`, `src/placement.css` |
