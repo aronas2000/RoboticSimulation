@@ -7,6 +7,7 @@ import { validateTiming } from './timing.js';
 import { validateOlpSettings, validateOlpLocation } from './olp-settings.js';
 import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
 import { validateEquipmentAssets } from './equipment.js';
+import {validateTreeLayout,remapTreeLayout,treeRefKey} from './tree-layout.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -160,6 +161,10 @@ export function validateProject(input, resolveResource = robotResource) {
     if (!hasPaths) throw new Error('Pick references require Study version 5.');
     result.pickReference = validatePickReference(input.pickReference, result, resolveResource);
   }
+  if(input.treeLayout!==undefined){
+    if(!hasPaths)throw Error('Viewer hierarchy requires Study version 5.');
+    result.treeLayout=validateTreeLayout(input.treeLayout,result);
+  }
   return result;
 }
 
@@ -210,7 +215,7 @@ export function duplicateStudy(input,name,resolveResource) {
  const project=upgradeProject(structuredClone(input),resolveResource);
  project.name=name.trim();project.worldFrameId=crypto.randomUUID();
  const oldMechanismId = project.mechanismId;
- const robotIds=new Map();
+ const robotIds=new Map(),pathIds=new Map();
  if (oldMechanismId) {project.mechanismId = crypto.randomUUID();robotIds.set(oldMechanismId,project.mechanismId);}
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
@@ -219,17 +224,19 @@ export function duplicateStudy(input,name,resolveResource) {
  if (anchor?.kind === 'asset') anchor.id = assets.get(anchor.id);
  if (anchor?.kind === 'robot' && anchor.id === oldMechanismId) anchor.id = project.mechanismId;
  for (const robot of [project, ...(project.libraryRobots ?? [])]) {
+  const originalOwner=robot===project?oldMechanismId:robot.id;
   if (robot !== project) {
    const originalId = robot.id;
    robot.id = crypto.randomUUID();robotIds.set(originalId,robot.id);
    if (anchor?.kind === 'robot' && anchor.id === originalId) anchor.id = robot.id;
   }
   for (const path of robot.paths ?? [robot]) {
-   if (robot.paths) path.id = crypto.randomUUID();
+   if (robot.paths){const key=treeRefKey({kind:'path',robotId:originalOwner,id:path.id});path.id=crypto.randomUUID();pathIds.set(key,path.id);}
    path.targets.forEach(target => { target.id = crypto.randomUUID(); });
   }
  }
  for(const asset of project.geometry)if(asset.attachment)asset.attachment.robotId=robotIds.get(asset.attachment.robotId)??asset.attachment.robotId;
  if(project.collisionSets)project.collisionSets=remapCollisionSets(project.collisionSets,robotIds,assets);
+ if(project.treeLayout)project.treeLayout=remapTreeLayout(project.treeLayout,robotIds,assets,pathIds);
  return validateProject(project,resolveResource);
 }

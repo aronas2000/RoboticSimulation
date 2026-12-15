@@ -96,7 +96,7 @@ export class CommandHistory {
   get undoLabel() { return this.past.at(-1)?.label; }
   get redoLabel() { return this.future.at(-1)?.label; }
   record(label, before, after) {
-    const owned=state=>[state.paths,state.frames,state.toolLength,state.olp];
+    const owned=state=>[state.paths,state.frames,state.toolLength,state.olp,state.operationMembership];
     if (JSON.stringify(owned(before)) === JSON.stringify(owned(after))) return false;
     this.past.push({ label, before: structuredClone(before), after: structuredClone(after) });
     if (this.past.length > this.limit) this.past.shift();
