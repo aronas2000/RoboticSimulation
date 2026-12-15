@@ -8,6 +8,7 @@ import './tree-viewers.css';
 import './path-editor.css';
 import './robot-center.css';
 import './placement.css';
+import './docking.css';
 import {Matrix4} from 'three';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
@@ -53,7 +54,7 @@ const escape = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<
 const fixed = (value, digits = 1) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toFixed(digits);
 let project = upgradeStudyPaths(createBlankStudy());
 let motion = project;
-let studies,commandRegistry,commandWorkspace;
+let studies,commandRegistry,commandWorkspace,workspaceLayout;
 const placementFields = ['x','y','z','a','b','c'];
 const robotName = () => motion === project ? definition(project).name : motion.name;
 const emptyPath = { startJoints: [], targets: [] };
@@ -278,7 +279,7 @@ function checkSimulationCollision({scanOnly=false}={}){
 }
 
 function showSimulation(){
-  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  workspaceLayout?.reveal('path');
   switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],4);
   renderSimulationPanel();
 }
@@ -462,7 +463,7 @@ function refreshVerificationUI(){
   renderRows();renderOperations();redrawPath();renderVerificationPanel();
 }
 function showVerification(){
-  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  workspaceLayout?.reveal('path');
   switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],2);
   renderVerificationPanel();
 }
@@ -653,7 +654,7 @@ function olpAvailable(){
   return Boolean(activePath.id&&JOINTS.length===6&&JOINTS.every(joint=>joint.type==='revolute'));
 }
 function showOlp(){
-  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  workspaceLayout?.reveal('path');
   switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],1);
   renderKrlPreview();
   updateSelectionCommands();
@@ -1837,7 +1838,7 @@ function reorderOperationLocations(source,destination,before){
 }
 
 function showPaths() {
-  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  workspaceLayout?.reveal('path');
   switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0);
 }
 
@@ -2330,7 +2331,7 @@ function renderCollisionPanel(){
   }).join('')||'<tr><td colspan="5" class="empty-hint">No matching collision findings.</td></tr>';
 }
 function showCollisionPanel(){
-  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  workspaceLayout?.reveal('path');
   switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],3);
   renderCollisionPanel();
 }
@@ -2803,11 +2804,11 @@ $('robot-center-list').onclick = event => {
 };
 $('fit-all').onclick = () => viewport?.fit();
 const robotPanel = $('robot-center');
-new WorkspaceLayout(() => {
+workspaceLayout=new WorkspaceLayout(() => {
   for (const property of ['left', 'right', 'top', 'max-height']) {robotPanel.style.removeProperty(property);$('placement-panel').style.removeProperty(property);}
   placement?.fit();
   fitRobotCenter();viewerWorkspace?.resetToolbar();
-});
+},()=>{commandRegistry?.refresh();viewerWorkspace?.positionToolbar();});
 trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect(), (origin, dx, dy) => {
   robotPanel.style.left = `${Math.max(0, Math.min(innerWidth - origin.width, origin.left + dx))}px`;
   robotPanel.style.top = `${Math.max(34, origin.top + dy)}px`;
@@ -2817,8 +2818,8 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){cancelPathPick();closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
- else { renderOperations(); requestAnimationFrame(()=>{viewport?.resize();viewport?.fit('iso');viewerWorkspace?.refresh();}); }
+ if(welcome){workspaceLayout?.suspend();cancelPathPick();closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
+ else { renderOperations(); requestAnimationFrame(()=>{workspaceLayout?.measure();viewport?.resize();viewport?.fit('iso');viewerWorkspace?.refresh();}); }
  commandWorkspace?.closeSearch();commandWorkspace?.refresh();
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
@@ -2839,7 +2840,7 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
  }
  renderPickReference();renderRobotCenter();persist();renderOperations();renderObjects();
 }});
-pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
+pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{workspaceLayout?.reveal('path');},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
 const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
 robotCenter=new RobotCenterWorkspace({registry:commandRegistry,getContext:()=>({owner:locationOwner(),robot:motion,model:activeModel(),path:activePath,selected:selectedIds.size===1?selectedTarget():null,allowed:robotJogAllowed()}),open:openRobotCenter,fit:fitRobotCenter,activatePath:id=>selectRobot(motion,undefined,id),selectLocation:id=>selectTarget(id),beforeJog:prepareManualJog,applyJoints:setJoints,persist,status:solverStatus,toast,onHoldChange:updateSelectionCommands});
 // Root-level placement is separate from articulation. Asset placements are
