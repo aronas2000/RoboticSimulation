@@ -63,19 +63,6 @@ body:has(#app.show-welcome) {
   letter-spacing: .13em;
 }
 
-.home-mark {
-  display: grid;
-  place-items: center;
-  width: 37px;
-  height: 37px;
-  border: 1px solid #536170;
-  border-radius: 7px;
-  background: linear-gradient(145deg, #2d3946, #151c24 78%);
-  color: var(--home-accent);
-}
-
-.home-mark svg { width: 24px; height: 24px; }
-
 .home-hero {
   position: relative;
   isolation: isolate;
@@ -362,8 +349,6 @@ body:has(#app.show-welcome) {
 @media (max-width: 530px) {
   .home-header { min-height: 65px; }
   .home-brand { font-size: 19px; gap: 7px; }
-  .home-mark { width: 30px; height: 30px; }
-  .home-mark svg { width: 19px; height: 19px; }
   .home-hero { display: flex; flex-direction: column-reverse; align-items: stretch; }
   .home-hero-visual { position: relative; inset: auto; height: 205px; }
   .home-hero-visual::before { background: linear-gradient(0deg, #181f28 0%, transparent 35%); }

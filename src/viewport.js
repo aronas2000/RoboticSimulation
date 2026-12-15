@@ -32,8 +32,8 @@ export class Viewport {
     this.model=GENERIC;this.assets=new Map();this.linkGroups=[];this.onObjectSelect=()=>{};
     this.onSelect = onSelect;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#ffffff');
-    this.scene.fog = new THREE.Fog('#edf1f5', 6, 13);
+    this.scene.background = new THREE.Color('#0d1117');
+    this.scene.fog = new THREE.Fog('#0d1117', 6, 13);
     this.camera = new THREE.PerspectiveCamera(37, 1, 0.02, 40);
     this.camera.up.copy(Z);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -41,7 +41,7 @@ export class Viewport {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setClearColor('#edf1f5');
+    this.renderer.setClearColor('#0d1117');
     element.prepend(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D robot workcell. Drag to orbit, right drag to pan, scroll to zoom.');
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -61,11 +61,11 @@ export class Viewport {
     const fill = new THREE.DirectionalLight(0xc9e6ff, 1.1);
     fill.position.set(-2, 3, 2);
     this.scene.add(fill);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), material('#e7edf2', 0, 0.95));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), material('#1c2128', 0, 0.95));
     floor.position.z = -0.014;
     floor.receiveShadow = true;
     this.scene.add(floor);this.floor=floor;floor.visible=false;
-    this.grid = new THREE.GridHelper(12, 60, '#b4c3d2', '#d4dde5');
+    this.grid = new THREE.GridHelper(12, 60, '#54707e', '#40515d');
     this.grid.rotation.x = Math.PI / 2;
     this.grid.position.z = -0.009;
     this.grid.material.transparent = true;
@@ -87,7 +87,7 @@ export class Viewport {
     this.scene.add(this.path);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
-    this.orange = material('#ed7c31', 0.28, 0.35);
+    this.orange = material('#ff5500', 0.28, 0.35);
     this.dark = material('#303d4e', 0.4, 0.4);
     this.silver = material('#a6b2c2', 0.7, 0.3);
     this.buildRobot();
@@ -95,7 +95,7 @@ export class Viewport {
     this.tcpAxes = new THREE.AxesHelper(0.15);
     this.tcpAxes.matrixAutoUpdate = false;
     this.scene.add(this.tcpAxes);
-    this.tcpDot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 12), new THREE.MeshBasicMaterial({ color: '#0c978e' }));
+    this.tcpDot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 12), new THREE.MeshBasicMaterial({ color: '#00d8ff' }));
     this.scene.add(this.tcpDot);
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(element);
@@ -286,12 +286,12 @@ export class Viewport {
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: targets[i]?.motion === 'LIN' ? '#168e8a' : '#6e92af', transparent: true, opacity: 0.8 }));
+      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: targets[i]?.motion === 'LIN' ? '#00d8ff' : '#8aa1b7', transparent: true, opacity: 0.8 }));
       this.path.add(line);
     });
     targets.forEach(target => {
       const selected = target.id === selectedId;
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#e67b32' : '#0c8d88', depthTest: false }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#ff5500' : '#00d8ff', depthTest: false }));
       marker.position.copy(forward(target.joints, toolLength, model).position);
       marker.userData.targetId = target.id;
       marker.renderOrder = 2;
