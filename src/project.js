@@ -55,6 +55,7 @@ function validateLibraryRobots(robots, mechanismId, resolveResource) {
     if (!robot || typeof robot.id !== 'string' || !robot.id || robot.id.length > 80 || ids.has(robot.id)) throw new Error('Robot instance IDs must be unique and nonempty.');
     ids.add(robot.id);
     const resource = resolveResource(robot.resourceId, robot.resourceVersion);
+    if (!resource?.model) throw new Error('The selected resource has no robot mechanism.');
     if (typeof robot.name !== 'string' || !robot.name.trim() || robot.name.length > 64) throw new Error('Robot names must contain 1–64 characters.');
     if (!Array.isArray(robot.pose) || robot.pose.length !== 6 || robot.pose.some(n => !Number.isFinite(n) || Math.abs(n) > 1e8)) throw new Error('Invalid robot placement.');
     return {

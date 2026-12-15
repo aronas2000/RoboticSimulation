@@ -42,6 +42,24 @@ export class StudyStore {
   }
   await Promise.all([...pins.values()].map(([id,version])=>this.getResource(id,version)));
  }
+ async storeGeometry(asset){
+  let hash=asset.assetRef??this.assetHashes.get(asset.base64);
+  if(!hash){
+   const bytes=fromBase64(asset.base64);
+   hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
+   if(!this.assets.has(hash))await this.request(`/assets/${hash}`,{method:'PUT',headers:{'Content-Type':'model/gltf-binary'},body:bytes});
+   this.assetHashes.set(asset.base64,hash);
+  }
+  if(asset.base64)this.assets.set(hash,asset.base64);
+  return hash;
+ }
+ async geometryBytes(hash){
+  if(!this.assets.has(hash)){
+   const response=await this.request(`/assets/${hash}`);
+   this.assets.set(hash,toBase64(await response.arrayBuffer()));
+  }
+  return this.assets.get(hash);
+ }
  async request(path,options={}){
   let response;
   try{response=await fetch(`/api${path}`,{...options,headers:{...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});}
@@ -58,17 +76,8 @@ export class StudyStore {
   const document=upgradeProject(structuredClone(input),this.resolveResource);
   for(let i=0;i<document.geometry.length;i++){
    const asset=document.geometry[i],source=input.geometry[i];
-   if(!asset.assetRef){
-    let hash=this.assetHashes.get(asset.base64);
-    if(!hash){
-     const bytes=fromBase64(asset.base64);
-     hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
-     if(!this.assets.has(hash))await this.request(`/assets/${hash}`,{method:'PUT',headers:{'Content-Type':'model/gltf-binary'},body:bytes});
-     this.assetHashes.set(asset.base64,hash);
-    }
-    asset.assetRef=hash;source.assetRef=hash;
-   }
-   if(asset.base64)this.assets.set(asset.assetRef,asset.base64);
+   asset.assetRef=await this.storeGeometry(asset);
+   source.assetRef=asset.assetRef;
    delete asset.base64;
   }
   return validateProject(document,this.resolveResource);
@@ -78,11 +87,7 @@ export class StudyStore {
   const document=upgradeProject(input,this.resolveResource);
   for(const asset of document.geometry){
    if(asset.base64)continue;
-   if(!this.assets.has(asset.assetRef)){
-    const response=await this.request(`/assets/${asset.assetRef}`);
-    this.assets.set(asset.assetRef,toBase64(await response.arrayBuffer()));
-   }
-   asset.base64=this.assets.get(asset.assetRef);
+   asset.base64=await this.geometryBytes(asset.assetRef);
   }
   return document;
  }

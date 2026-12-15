@@ -16,6 +16,12 @@ For Codex onboarding, see [repository instructions](AGENTS.md) and the [project 
 - **Studies:** a private database catalog, explicit saves with revision history, and autosaved recovery drafts. Imported display geometry is stored separately. The Welcome screen offers recovery of the previous browser-local Study.
 - **Global Libraries:** open **Home → Global Libraries** to insert the built-in KR 60 HA or publish a private reusable variant with its own folder, description, and home pose. Instances pin the selected version. Publish changes as a new version, then use **Update resource version** in an instance's Properties to update it. Archived resources remain available to saved Studies.
 
+## Organizing Global Libraries
+
+Open **Global Libraries** from Welcome to manage the account catalog. Select **Import JT**, name the resource, and choose **Robots**, **Robot Equipment**, or enter a custom category. Edit and publish a new version to move an entry to another category. Earlier versions remain available to Studies that use them.
+
+Open **Global Libraries** inside any Study to browse and insert resources from the same catalog. JT entries reuse the converted display geometry and available metadata. Review and configure articulation in the Study's Kinematics Editor after insertion.
+
 ## Importing a JT robot or device
 
 1. Select **Home → Import JT / geometry** and choose a `.jt` file. Multiple files can be selected.

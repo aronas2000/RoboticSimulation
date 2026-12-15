@@ -546,6 +546,34 @@ async function insertLibraryRobot(resource) {
   viewport?.fit();
 }
 
+async function insertLibraryResource(resource) {
+  if (!resource.geometry) return insertLibraryRobot(resource);
+  if (project.geometry.length >= 50) throw new Error('A Study can contain up to 50 imported files.');
+  const base64 = await studies.store.geometryBytes(resource.geometry.assetRef);
+  if (project.geometry.reduce((sum, asset) => sum + asset.base64.length, base64.length) > 160 * 1024 * 1024) {
+    throw new Error('The Study geometry limit is 120 MB.');
+  }
+  const asset = {
+    ...resource.geometry,
+    id: crypto.randomUUID(),
+    name: resource.name,
+    libraryResource: { id: resource.id, version: resource.version },
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    visible: true,
+    hiddenNodes: [],
+    base64,
+  };
+  const scene = await parseGLB(fromBase64(base64));
+  await viewport?.addAsset(asset, scene);
+  project.geometry.push(asset);
+  expandedFiles.add(asset.id);
+  persist();
+  renderObjects();
+  selectObject(asset.id);
+  viewport?.fit();
+}
+
 async function updateLibraryRobot(instance, resource) {
   const robot = { ...instance, resourceVersion: resource.version };
   const libraryRobots = project.libraryRobots.map(entry => entry === instance ? robot : entry);
@@ -670,7 +698,8 @@ studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toas
  if(welcome)$('robot-center').hidden=true;
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
-const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryRobot,update:updateLibraryRobot});
+const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
 $('open-global-libraries').onclick=()=>{stop();libraryDialog.open();};
-$('update-library-robot').onclick=()=>{stop();libraryDialog.open(motion);};
+$('welcome-library').onclick=()=>{stop();libraryDialog.open({manageOnly:true});};
+$('update-library-robot').onclick=()=>{stop();libraryDialog.open({target:motion});};
 await studies.init();
