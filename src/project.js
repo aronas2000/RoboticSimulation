@@ -1,6 +1,7 @@
 import { HOME, JOINTS, MODEL_ID } from './robot.js';
 import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
 import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
+import { validatePickReference } from './picking.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -138,6 +139,10 @@ export function validateProject(input, resolveResource = robotResource) {
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
     if (input.version >= 4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resolveResource, hasPaths);
   }
+  if (input.pickReference != null) {
+    if (!hasPaths) throw new Error('Pick references require Study version 5.');
+    result.pickReference = validatePickReference(input.pickReference, result, resolveResource);
+  }
   return result;
 }
 
@@ -187,12 +192,20 @@ export function createBlankStudy(name='Untitled Study') {
 export function duplicateStudy(input,name,resolveResource) {
  const project=upgradeProject(structuredClone(input),resolveResource);
  project.name=name.trim();project.worldFrameId=crypto.randomUUID();
- if(project.mechanismId)project.mechanismId=crypto.randomUUID();
+ const oldMechanismId = project.mechanismId;
+ if (oldMechanismId) project.mechanismId = crypto.randomUUID();
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
  if(project.robot?.assetId)project.robot.assetId=assets.get(project.robot.assetId);
+ const anchor = project.pickReference?.anchor;
+ if (anchor?.kind === 'asset') anchor.id = assets.get(anchor.id);
+ if (anchor?.kind === 'robot' && anchor.id === oldMechanismId) anchor.id = project.mechanismId;
  for (const robot of [project, ...(project.libraryRobots ?? [])]) {
-  if (robot !== project) robot.id = crypto.randomUUID();
+  if (robot !== project) {
+   const originalId = robot.id;
+   robot.id = crypto.randomUUID();
+   if (anchor?.kind === 'robot' && anchor.id === originalId) anchor.id = robot.id;
+  }
   for (const path of robot.paths ?? [robot]) {
    if (robot.paths) path.id = crypto.randomUUID();
    path.targets.forEach(target => { target.id = crypto.randomUUID(); });

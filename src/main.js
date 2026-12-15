@@ -13,6 +13,7 @@ import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
+import { pickIntentLabels } from './picking.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -479,7 +480,10 @@ function animate(now) {
     renderTransport();
   }
   lastFrame = now;
-  if(!$('workspace').hidden)viewport?.render();
+  if (!$('workspace').hidden) {
+    viewport?.render();
+    if (project.pickReference) renderReferenceCoordinates();
+  }
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
@@ -503,6 +507,53 @@ function renderOperations() {
 }
 
 const linkName = link => link === 0 ? 'Base link' : `Link ${link}`;
+
+function describePick(reference) {
+  const feature = { origin: 'local origin', triangle: 'mesh hit', 'mesh-vertex': 'mesh vertex', 'mesh-edge': 'triangle edge' };
+  return `${pickIntentLabels[reference.intent]} · ${feature[reference.feature]}`;
+}
+
+function displayPickPreview(reference) {
+  const preview = $('pick-preview');
+  preview.hidden = !reference;
+  if (reference) preview.textContent = describePick(reference);
+}
+
+function renderReferenceCoordinates() {
+  const world = viewport?.pickWorldPoint(project.pickReference);
+  const text = world
+    ? `WORLD · ${['x', 'y', 'z'].map(axis => `${axis.toUpperCase()} ${fixed(world[axis] * 1000, 2)}`).join(' · ')} mm`
+    : 'WORLD coordinates unavailable';
+  const output = $('pick-reference-world');
+  if (output.textContent !== text) output.textContent = text;
+}
+
+function renderPickReference() {
+  const reference = project.pickReference;
+  if (viewport) viewport.committedPick = reference;
+  $('pick-reference').hidden = !reference;
+  if (!reference) return;
+  const { anchor } = reference;
+  const owner = anchor.kind === 'asset' ? project.geometry.find(asset => asset.id === anchor.id)?.name
+    : anchor.id === project.mechanismId ? definition(project).name : robotFor(anchor.id)?.name;
+  const sceneName = anchor.kind === 'asset' && anchor.path
+    ? viewport?.assets.get(anchor.id)?.nodes.find(node => node.path === anchor.path)?.name
+    : anchor.link !== undefined ? linkName(anchor.link) : '';
+  $('pick-reference-feature').textContent = [describePick(reference), owner, sceneName].filter(Boolean).join(' · ');
+  renderReferenceCoordinates();
+}
+
+function clearPickReference() {
+  delete project.pickReference;
+  renderPickReference();
+}
+
+function dropPickReference(kind, id) {
+  const anchor = project.pickReference?.anchor;
+  if (anchor?.kind === kind && anchor.id === id) clearPickReference();
+}
+
+$('clear-pick-reference').onclick = () => { clearPickReference(); persist(); };
 
 function clearSelection() {
   $('selection-actions').hidePopover();
@@ -534,9 +585,9 @@ function selectRobot(robot, link, pathId) {
     compile();
   }
   const libraryRobot = robot !== project;
-  const isLink = libraryRobot && link !== undefined;
+  const isLink = link !== undefined;
   selection = { kind: 'robot', id: libraryRobot ? robot.id : project.mechanismId, link };
-  if (isLink) expandedRobots.add(robot.id);
+  if (isLink) expandedRobots.add(id);
   $('asset-properties').hidden = true;
   $('library-robot-properties').hidden = !libraryRobot || isLink;
   $('link-properties').hidden = !isLink;
@@ -544,9 +595,9 @@ function selectRobot(robot, link, pathId) {
     : libraryRobot ? `${robot.name} · Resource v${robot.resourceVersion}` : robotName();
   viewport?.select(selection);
   if (isLink) {
-    $('link-owner').textContent = robot.name;
-    $('link-joint').textContent = link === 0 ? 'Fixed base' : resourceFor(robot).model.joints[link - 1].name;
-    $('link-version').textContent = `v${robot.resourceVersion}`;
+    $('link-owner').textContent = robotName();
+    $('link-joint').textContent = link === 0 ? 'Fixed base' : activeModel().joints[link - 1].name;
+    $('link-version').textContent = libraryRobot ? `v${robot.resourceVersion}` : 'Study mechanism';
   } else if (libraryRobot) {
     $('update-library-robot').hidden = !isPrivateResourceId(robot.resourceId);
     $('library-robot-name').value = robot.name;
@@ -559,9 +610,16 @@ function selectRobot(robot, link, pathId) {
 function handleViewportPick(target) {
   if (!target) return clearSelection();
   if (target.kind === 'location') return selectTarget(target.id);
-  if (target.kind === 'asset') return selectObject(target.id, target.path);
-  const robot = robotFor(target.id);
-  if (robot) selectRobot(robot, target.link);
+  if (target.kind === 'asset') selectObject(target.id, target.path);
+  else {
+    const robot = robotFor(target.id);
+    if (robot) selectRobot(robot, target.link);
+  }
+  if (target.reference) {
+    project.pickReference = target.reference;
+    renderPickReference();
+    persist();
+  }
 }
 
 function selectObject(id,path='') {
@@ -590,30 +648,30 @@ function renderObjects() {
  const local = definition(project);
  const selectedRobot = selection?.kind === 'robot' ? selection : null;
  const selectedObject = selection?.kind === 'asset' ? selection : null;
- const localSelected = selectedRobot?.id === project.mechanismId && Boolean(project.mechanismId);
- let html = local.joints.length && local.name.toLowerCase().includes(filter)
-   ? `<button class="object-row robot-row ${localSelected ? 'active' : ''}" data-local-robot aria-pressed="${localSelected}">${icon('robot')}<span class="node-label">${escape(local.name)}</span><small>${local.joints.length} DOF</small></button>`
-   : '';
- for (const robot of project.libraryRobots ?? []) {
-   const linkCount = resourceFor(robot).model.joints.length + 1;
-   const matchingLinks = Array.from({length:linkCount}, (_, link) => link)
-     .filter(link => filter && linkName(link).toLowerCase().includes(filter));
-   const matchesRobot = robot.name.toLowerCase().includes(filter);
+ let html = '';
+ for (const robot of studyRobots()) {
+   const id = robotId(robot);
+   const library = robot !== project;
+   const model = library ? resourceFor(robot).model : local;
+   const name = escape(library ? robot.name : model.name);
+   const indicators = library ? `v${robot.resourceVersion}` : `${model.joints.length} DOF`;
+   const hasLinks = library || model.visual === 'kuka-kr60-ha';
+   const links = hasLinks ? Array.from({ length: model.joints.length + 1 }, (_, link) => link) : [];
+   const matchingLinks = links.filter(link => filter && linkName(link).toLowerCase().includes(filter));
+   const matchesRobot = (library ? robot.name : model.name).toLowerCase().includes(filter);
    if (!matchesRobot && !matchingLinks.length) continue;
-   const selected = selectedRobot?.id === robot.id;
+   const selected = selectedRobot?.id === id;
    const componentSelected = selected && selectedRobot.link === undefined;
-   const expanded = expandedRobots.has(robot.id) || matchingLinks.length > 0;
-   const name = escape(robot.name);
-   html += `<div class="object-row library-robot-row ${componentSelected ? 'active' : ''}" data-library-robot="${escape(robot.id)}">
-     <button type="button" class="disclosure" data-expand-robot aria-expanded="${expanded}" aria-label="Links of ${name}">${expanded ? '▾' : '▸'}</button>
-     <input type="checkbox" data-robot-visible aria-label="Show ${name}"${robot.visible ? ' checked' : ''}>
-     <button type="button" class="robot-row" data-select-robot aria-pressed="${componentSelected}">${icon('robot')}<span class="node-label">${name}</span><small>v${robot.resourceVersion}</small></button>
+   const expanded = expandedRobots.has(id) || matchingLinks.length > 0;
+   html += `<div class="object-row library-robot-row ${componentSelected ? 'active' : ''}" data-scene-robot="${escape(id)}">
+     ${hasLinks ? `<button type="button" class="disclosure" data-expand-robot aria-expanded="${expanded}" aria-label="Links of ${name}">${expanded ? '▾' : '▸'}</button>` : ''}
+     ${library ? `<input type="checkbox" data-robot-visible aria-label="Show ${name}"${robot.visible ? ' checked' : ''}>` : ''}
+     <button type="button" class="robot-row" data-select-robot aria-pressed="${componentSelected}">${icon('robot')}<span class="node-label">${name}</span><small>${indicators}</small></button>
    </div>`;
    if (!expanded) continue;
-   const links = matchesRobot ? Array.from({length:linkCount}, (_, link) => link) : matchingLinks;
-   for (const link of links) {
+   for (const link of matchesRobot ? links : matchingLinks) {
      const linkSelected = selected && selectedRobot.link === link;
-     html += `<div class="object-row robot-link-row ${linkSelected ? 'active' : ''}" data-library-robot="${escape(robot.id)}" data-robot-link="${link}">
+     html += `<div class="object-row robot-link-row ${linkSelected ? 'active' : ''}" data-scene-robot="${escape(id)}" data-robot-link="${link}">
        <button type="button" class="robot-row" aria-label="${linkName(link)} of ${name}" aria-pressed="${linkSelected}">${icon('cube')}<span class="node-label">${linkName(link)}</span></button>
      </div>`;
    }
@@ -646,6 +704,8 @@ async function replaceStudy(candidate) {
   viewportAttempted=true;
   try{viewport=new Viewport($('viewport'),handleViewportPick);viewport.station.visible=false;viewport.grid.visible=false;
    viewport.pickLevel=$('pick-level').value;
+   viewport.pickIntent=$('pick-intent').value;
+   viewport.onPickPreview=displayPickPreview;
    viewport.onContextPick=showSelectionActions;}
   catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
  }
@@ -666,6 +726,7 @@ async function replaceStudy(candidate) {
  compile();renderLive();renderObjects();
  if (JOINTS.length) selectRobot(project);
  else if (robots.length) selectRobot(robots[0]);
+ renderPickReference();
  viewport?.resize();setView('iso');
 }
 async function applyMechanism(model) {
@@ -676,6 +737,7 @@ async function applyMechanism(model) {
   model.baseMatrix=viewport.placement(asset).toArray();viewport.bindModel(model);
  }
  const oldMechanismId=project.mechanismId;
+ dropPickReference('robot', oldMechanismId);
  project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();
  motion=project;
  motion.currentJoints = [...model.home];
@@ -761,12 +823,13 @@ $('geometry-file').onchange=async event=>{
  finally{$('import-progress').hidden=true;event.target.value='';}
 };
 $('object-filter').oninput=renderObjects;
-$('pick-level').onchange=event=>{
- if(viewport){
-  viewport.pickLevel=event.target.value;
-  viewport.setHighlight('hover',null);
- }
-};
+for (const [id, field] of [['pick-level', 'pickLevel'], ['pick-intent', 'pickIntent']]) {
+  $(id).onchange = event => {
+    if (!viewport) return;
+    viewport[field] = event.target.value;
+    viewport.clearPickPreview();
+  };
+}
 $('operations-tree').onclick = event => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -909,11 +972,9 @@ function showSelectionActions(target, event) {
 }
 
 $('object-tree').oncontextmenu = event => {
-  const local = event.target.closest('[data-local-robot]');
-  const robot = event.target.closest('[data-library-robot]');
+  const robot = event.target.closest('[data-scene-robot]');
   const asset = event.target.closest('[data-asset]');
-  const target = local ? { kind: 'robot', id: project.mechanismId }
-    : robot ? { kind: 'robot', id: robot.dataset.libraryRobot, link: robot.hasAttribute('data-robot-link') ? Number(robot.dataset.robotLink) : undefined }
+  const target = robot ? { kind: 'robot', id: robot.dataset.sceneRobot, link: robot.hasAttribute('data-robot-link') ? Number(robot.dataset.robotLink) : undefined }
     : asset ? { kind: 'asset', id: asset.dataset.asset, path: asset.dataset.path ?? '' }
     : null;
   if (!target) return;
@@ -922,15 +983,15 @@ $('object-tree').oncontextmenu = event => {
 };
 
 $('object-tree').onclick=event=>{
- if (event.target.closest('[data-local-robot]')) { selectRobot(project); return; }
- const robotRow = event.target.closest('[data-library-robot]');
+ const robotRow = event.target.closest('[data-scene-robot]');
  if (robotRow) {
-   const robot = project.libraryRobots.find(entry => entry.id === robotRow.dataset.libraryRobot);
+   const id = robotRow.dataset.sceneRobot;
+   const robot = robotFor(id);
    if (event.target.closest('[data-expand-robot]')) {
-     if (expandedRobots.has(robot.id)) expandedRobots.delete(robot.id);
-     else expandedRobots.add(robot.id);
+     if (expandedRobots.has(id)) expandedRobots.delete(id);
+     else expandedRobots.add(id);
      renderObjects();
-     $('object-tree').querySelector(`[data-library-robot="${CSS.escape(robot.id)}"] [data-expand-robot]`)?.focus();
+     $('object-tree').querySelector(`[data-scene-robot="${CSS.escape(id)}"] [data-expand-robot]`)?.focus();
    } else if (event.target.matches('[data-robot-visible]')) {
      setObjectVisibility({kind:'robot',id:robot.id},event.target.checked);
    } else {
@@ -938,7 +999,7 @@ $('object-tree').onclick=event=>{
      selectRobot(robot, link === undefined ? undefined : Number(link));
      const selector = link === undefined ? '[data-select-robot]' : 'button';
      const linkFilter = link === undefined ? '' : `[data-robot-link="${link}"]`;
-     $('object-tree').querySelector(`[data-library-robot="${CSS.escape(robot.id)}"]${linkFilter} ${selector}`)?.focus();
+     $('object-tree').querySelector(`[data-scene-robot="${CSS.escape(id)}"]${linkFilter} ${selector}`)?.focus();
    }
    return;
  }
@@ -963,6 +1024,7 @@ $('library-robot-form').onsubmit=event=>{
  }
  motion.name = name;
  motion.pose = pose;
+ renderPickReference();
  buildJog();
  selectRobot(motion);
  changed();
@@ -971,6 +1033,7 @@ $('library-robot-form').onsubmit=event=>{
 $('remove-library-robot').onclick=()=>{
  if (motion === project || !window.confirm(`Remove “${motion.name}” and its motion targets from this Study?`)) return;
  stop();
+ dropPickReference('robot', motion.id);
  viewport?.removeLibraryRobot(motion.id);
  activePaths.delete(motion.id);
  project.libraryRobots = project.libraryRobots.filter(robot => robot !== motion);
@@ -994,11 +1057,12 @@ $('asset-apply').onclick=()=>{
  if(project.robot?.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
  if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,project.toolLength,motion===project);compile();renderLive();}
- viewport?.placeAsset(asset.id);renderObjects();persist();
+ viewport?.placeAsset(asset.id);renderObjects();renderPickReference();persist();
 };
 $('asset-remove').onclick=async()=>{
  const id=selection?.kind==='asset'&&selection.id;if(!id)return;
  if(project.robot?.assetId===id){toast('Load another robot before removing the active mechanism geometry.',true);return;}
+ dropPickReference('asset', id);
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);clearSelection();persist();
 };
 for(const tab of document.querySelectorAll('[data-ribbon]'))tab.onclick=()=>{

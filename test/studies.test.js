@@ -388,3 +388,27 @@ test('named robot paths migrate legacy locations, survive Study saves, and are c
  assert.match(program.source, /Inspect fixture/);
  assert.doesNotMatch(program.source, /A approach|B approach/);
 });
+
+test('a mesh pick persists in its owning robot frame and Save As remaps the owner', async () => {
+ const { request } = fixture();
+ const robot = createLibraryRobot(ROBOT_RESOURCES[0], []);
+ const document = upgradeStudyPaths({ ...createBlankStudy('Fixture references'), version: 4, libraryRobots: [robot] });
+ document.pickReference = {
+  anchor: { kind: 'robot', id: robot.id, link: 3 },
+  local: [0.15, 0.06, 0.11], intent: 'edge', feature: 'mesh-edge', triangle: 42, edge: 1,
+ };
+ const saved = await request('/studies', 'POST', { document });
+ assert.equal(saved.status, 201);
+ const path = `/studies/${saved.body.study.id}`;
+ const opened = (await request(path)).body.document;
+ assert.deepEqual(opened.pickReference, document.pickReference);
+ const copy = duplicateStudy(opened, 'Copy');
+ assert.equal(copy.pickReference.anchor.id, copy.libraryRobots[0].id);
+ assert.notEqual(copy.pickReference.anchor.id, opened.pickReference.anchor.id);
+ assert.deepEqual(copy.pickReference.local, opened.pickReference.local);
+ const removed = { ...opened, libraryRobots: [] };
+ assert.equal((await request(path, 'PUT', { document: removed, baseRevision: 1 })).status, 400);
+ delete removed.pickReference;
+ assert.equal((await request(path, 'PUT', { document: removed, baseRevision: 1 })).status, 200);
+ assert.equal((await request(path)).body.document.pickReference, undefined);
+});
