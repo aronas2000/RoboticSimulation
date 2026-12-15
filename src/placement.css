@@ -1,0 +1,19 @@
+/* Transactional placement panel and reference controls. */
+#placement-panel{width:min(365px,calc(100vw - 16px));z-index:13}
+#placement-panel .placement-body{display:grid;gap:7px;padding:8px;overflow:auto}
+#placement-panel .placement-caption{font-size:11px;color:var(--muted);font-weight:600}
+#placement-targets{font-size:12px;color:var(--cyan);overflow-wrap:anywhere}
+#placement-panel .placement-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;border:1px solid var(--border);padding:6px;border-radius:3px}
+#placement-panel label{display:grid;gap:3px;min-width:0;font-size:11px;color:var(--muted)}
+#placement-panel .placement-check{display:flex;align-items:center;gap:5px}
+#placement-panel input:not([type=checkbox]),#placement-panel select{width:100%;min-width:0;border:1px solid var(--border);background:var(--control);color:var(--aluminum);padding:4px;border-radius:3px;font:11px var(--mono)}
+#placement-panel form{display:grid;gap:6px;border-top:1px solid var(--border);padding-top:6px}
+#placement-panel .placement-pose{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#placement-panel .placement-pose label{font-family:var(--mono)}
+#placement-panel button:not(.floating-title button){background:var(--graphite);border:1px solid var(--border);border-radius:3px;color:var(--aluminum);font-size:11px;padding:5px}
+#placement-panel button[aria-pressed=true]{color:var(--cyan);border-color:var(--cyan)}
+#placement-panel #placement-apply:not(:disabled){background:var(--selected);border-color:var(--cyan);color:var(--cyan)}
+#placement-panel .orientation-note{font-size:10px;margin:0}
+#placement-status{font-size:11px;color:var(--cyan);min-height:24px;overflow-wrap:anywhere}
+#placement-status.error{color:var(--danger)}
+.placement-footer{display:flex;justify-content:flex-end;gap:5px;position:sticky;bottom:0;background:var(--control);padding-top:5px;border-top:1px solid var(--border)}

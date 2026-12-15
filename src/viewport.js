@@ -180,6 +180,7 @@ export class Viewport {
     // Set the OrbitControls mapping before its pointerdown handler. Selection
     // uses a null LEFT mapping, so left-drag cannot also rotate the camera.
     canvas.addEventListener('pointerdown',event=>{
+      if(this.placementPointerDown?.(event)){cancel();return;}
       if(event.pointerType==='touch'){
         fingers.add(event.pointerId);
         if(fingers.size>1){cancel();return;}
@@ -201,6 +202,7 @@ export class Viewport {
       this.clearPickPreview();
     },true);
     canvas.addEventListener('pointermove',event=>{
+      if(this.placementPointerMove?.(event))return;
       if(gesture?.id===event.pointerId&&event.buttons){
         const now=pos(event);
         if(Math.hypot(now.x-gesture.start.x,now.y-gesture.start.y)>4)gesture.dragged=true;
@@ -214,10 +216,11 @@ export class Viewport {
       this.onPickPreview?.(this.previewPick);
     });
     canvas.addEventListener('pointerleave',()=>{if(!gesture)this.clearPickPreview();});
-    canvas.addEventListener('pointercancel',event=>{fingers.delete(event.pointerId);cancel();});
-    canvas.addEventListener('lostpointercapture',event=>{if(gesture?.id===event.pointerId)cancel();});
+    canvas.addEventListener('pointercancel',event=>{this.placementPointerCancel?.();fingers.delete(event.pointerId);cancel();});
+    canvas.addEventListener('lostpointercapture',event=>{this.placementPointerCancel?.();if(gesture?.id===event.pointerId)cancel();});
     canvas.addEventListener('contextmenu',event=>event.preventDefault());
     canvas.addEventListener('pointerup',event=>{
+      if(this.placementPointerUp?.(event))return;
       fingers.delete(event.pointerId);
       const current=gesture;
       if(!current||current.id!==event.pointerId)return;
@@ -981,6 +984,7 @@ export class Viewport {
   render() {
     this.controls.update();
     this.camera.updateMatrixWorld();
+    this.placementUpdate?.();
     this.showPickMarker(this.committedPickMarker, this.committedPick);
     this.showPickMarker(this.previewPickMarker, this.previewPick);
     this.renderer.render(this.scene, this.camera);

@@ -85,3 +85,5 @@ See [Object and Operation Viewers](docs/TREE_VIEWERS.md) for persistent organiza
 See [Professional Path Editor](docs/PATH_EDITOR.md) for multi-operation loading, column preferences, cell editing, path insertion and range playback.
 
 See [Robot Center and Teach Pendant](docs/ROBOT_CENTER.md) for coordinate-system jogging, hold behavior, diagnostics and location teaching.
+
+See [Placement Manipulator](docs/PLACEMENT_MANIPULATOR.md) for reference frames, 3D handles, ghost previews, numeric placement, snapping and undo/redo.

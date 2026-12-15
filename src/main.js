@@ -7,6 +7,8 @@ import './graphic-viewer.css';
 import './tree-viewers.css';
 import './path-editor.css';
 import './robot-center.css';
+import './placement.css';
+import {Matrix4} from 'three';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -40,6 +42,8 @@ import { TreeViewers } from './tree-viewers.js';
 import { PathEditorWorkspace } from './path-editor-workspace.js';
 import { RobotCenterWorkspace } from './robot-center-workspace.js';
 import { retaughtLocation } from './robot-jog.js';
+import { PlacementWorkspace } from './placement-workspace.js';
+import { PlacementHistory, MAX_PLACEMENT_TARGETS, poseMatrix, poseValues, finitePose, worldPlacement, placementKey, samePlacementState, planObjectPlacement, planLocationPlacement, rigidMatrix } from './placement-model.js';
 import { editPathCells, closestTracePoint, pickedPathLocation } from './path-editor-model.js';
 import { emptyTreeLayout,pruneTreeLayout,folderOf,treeRefKey,reorderTreeLocations } from './tree-layout.js';
 
@@ -72,7 +76,7 @@ function motionProject() {
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
 const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
-let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor,robotCenter;
+let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor,robotCenter,placement;
 let pathPickDraft=null;
 let frameDraft=null;
 let lastJogGate='';
@@ -83,6 +87,7 @@ let selectedIds = new Set();
 let selectionAnchor = null;
 let locationClipboard = null;
 const history = new CommandHistory();
+const placementHistory=new PlacementHistory();
 let browsedOperation = null;
 let program;
 let programError = '';
@@ -112,6 +117,7 @@ function toast(message, error = false) {
 }
 
 function persist() {
+  if(placement?.session)placement.cancel();
   if(project.treeLayout)project.treeLayout=pruneTreeLayout(project.treeLayout,project);
   invalidateCollisionContext();
   studies?.markDirty();
@@ -227,6 +233,7 @@ function pauseSimulation(){
   renderTransport();
 }
 function stop() {
+  placement?.cancel();
   robotCenter?.stop();
   if (playing) { playing = false; persist(); }
   playbackRange=null;simulationPhase='idle';
@@ -541,6 +548,7 @@ function resetLocationSelection() {
 }
 
 function applyLocationSelection(ids, primary, anchor = primary) {
+  placement?.cancel();
   robotCenter?.stop('Location selection changed');
   selectedIds = new Set(activePath.targets.filter(target => ids.includes(target.id)).map(target => target.id));
   selectedId = selectedIds.has(primary) ? primary : [...selectedIds].at(-1) ?? null;
@@ -932,7 +940,7 @@ function updateSelectionCommands() {
   viewerWorkspace?.refresh();treeViewers?.refresh();pathEditor?.refresh();refreshPathPickCommands();
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
   $('open-frame-builder').disabled=!JOINTS.length||!viewport;
-  robotCenter?.refresh();
+  robotCenter?.refresh();placement?.refresh();
 }
 
 function canTeach() {
@@ -1020,6 +1028,7 @@ function historyCommand(direction) {
 }
 
 function resetPathHistory() {
+  placementHistory.clear();placement?.refresh();
   history.clear();
   locationClipboard = null;
   updatePathCommands();
@@ -1237,6 +1246,7 @@ $('tool-length').addEventListener('change', event => {
 });
 
 function togglePlayback() {
+  placement?.cancel();
   robotCenter?.stop('Simulation started');
   if(frameDraft||pathPickDraft){toast('Finish or cancel the active pick mode before playback.',true);return;}
   if (!program?.segments.length) return;
@@ -1255,6 +1265,7 @@ function resetPlayback(){
   renderTransport();renderRows();
 }
 function seekSimulation(time){
+  placement?.cancel();
   robotCenter?.stop('Simulation seek');
   if(frameDraft||pathPickDraft)return;
   if(checkSimulationCollision({scanOnly:true}))return;
@@ -1344,6 +1355,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault();commandWorkspace?.focusSearch();return;
   }
   if(workspace&&!mod&&event.key==='Escape'){
+    if(placement?.session){event.preventDefault();placement.cancel();return;}
     if(pathPickDraft){event.preventDefault();cancelPathPick();return;}
     if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
     if($('selection-actions').matches(':popover-open')||$('quick-access-menu').matches(':popover-open'))return;
@@ -1371,6 +1383,7 @@ $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
 let lastFrame = performance.now();
 function animate(now) {
+  placement?.tick(now);
   // Refresh enablement once per context transition, not on every animation frame.
   // This also catches external dialog/busy-state changes while the panel is open.
   if(robotCenter){
@@ -1470,6 +1483,7 @@ function dropPickReference(kind, id) {
 $('clear-pick-reference').onclick = () => { clearPickReference(); persist(); };
 
 function clearSelection() {
+  placement?.cancel();
   robotCenter?.stop('Selection changed');
   $('selection-actions').hidePopover();
   if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
@@ -1551,6 +1565,7 @@ function expandSceneTarget(target){
  }
 }
 function selectSceneTargets(targets,modifiers={}){
+ placement?.cancel();
  robotCenter?.stop('Selection changed');
  const next=updateSceneSelection(sceneSelections,targets,{toggle:!!(modifiers.ctrlKey||modifiers.metaKey),add:!!modifiers.shiftKey});
  if(!next.length){clearSelection();return;}
@@ -1604,6 +1619,7 @@ function handleViewportPick(target, modifiers = {}) {
 }
 
 function selectObject(id,path='') {
+ placement?.cancel();
  robotCenter?.stop('Selection changed');
  const asset=project.geometry.find(a=>a.id===id);if(!asset)return;
  if(asset.attachment)expandedRobots.add(asset.attachment.robotId);
@@ -1638,6 +1654,7 @@ function renderObjects(){
  $('open-equipment').disabled=!eligibleEquipment().length;
 }
 async function replaceStudy(candidate) {
+ placement?.cancel();
  cancelPathPick();closeFrameBuilder();
  candidate=upgradeStudyPaths(candidate,studies.store.resolveResource);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
@@ -1887,6 +1904,7 @@ $('delete-path').onclick = () => editPath('delete');
 $('cancel-path').onclick = () => $('path-dialog').close();
 
 function setObjectVisibility(target, visible) {
+  placement?.cancel();
   if (target.kind === 'robot') {
     const robot = robotFor(target.id);
     if(!robot||robot===project||target.link!==undefined)return;
@@ -1914,7 +1932,7 @@ function showLocationActions(id, event, anchor) {
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
-    ['Offset selected locations', 'location-offset'], ['Add Location by Pick','path-add-by-pick'], ['Play Selected Range','simulation-selected-range'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
+    ['Placement Manipulator','open-placement'], ['Offset selected locations', 'location-offset'], ['Add Location by Pick','path-add-by-pick'], ['Play Selected Range','simulation-selected-range'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
   ].filter(([, command]) => !commandRegistry?.state(command)?.disabled).map(([label, command]) => [label, () => commandRegistry?.execute(command)]);
   if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
 }
@@ -1932,6 +1950,7 @@ function showSelectionActions(target, event) {
   if(!isSceneSelected(target))handleViewportPick(target);
   else if(target.reference){project.pickReference=target.reference;renderPickReference();persist();}
   const actions = [];
+  if(!commandRegistry?.state('open-placement')?.disabled)actions.push(['Placement Manipulator',()=>commandRegistry.execute('open-placement')]);
   if(sceneSelections.length>1){
     if(!commandRegistry?.state('object-move-folder')?.disabled)actions.push(['Move to Object Group',()=>commandRegistry?.execute('object-move-folder')]);
     for(const [label,id] of [['Fit Selection','viewport-fit-selection'],['Blank Selected','viewer-blank'],['Display Selected','viewer-display'],['Display Only','viewer-display-only'],['Toggle Display','viewer-toggle-display'],['Clear Selection','viewer-clear-selection']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
@@ -2502,12 +2521,13 @@ $('collision-delete').onclick=()=>{
 };
 
 function openRobotCenter() {
+  placement?.cancel();
   if (!JOINTS.length || frameDraft || pathPickDraft || studies?.busy) return;
   if (selection?.kind !== 'robot' && selection?.kind !== 'location') selectRobot(motion);
   $('robot-center').hidden = false;
   renderRobotCenter();renderLive();updateSelectionCommands();robotCenter?.sync(true);fitRobotCenter();
 }
-function robotJogAllowed(){return Boolean(JOINTS.length&&activePath.id&&!$('workspace').hidden&&!$('robot-center').hidden&&!studies?.busy&&!document.querySelector('dialog[open]')&&!frameDraft&&!pathPickDraft&&!playing);}
+function robotJogAllowed(){return Boolean(!placement?.session&&JOINTS.length&&activePath.id&&!$('workspace').hidden&&!$('robot-center').hidden&&!studies?.busy&&!document.querySelector('dialog[open]')&&!frameDraft&&!pathPickDraft&&!playing);}
 function prepareManualJog(){stop();elapsed=0;activeTarget=null;pathEditor?.syncPlayback(null);renderTransport();}
 
 function fitRobotCenter() {
@@ -2784,7 +2804,8 @@ $('robot-center-list').onclick = event => {
 $('fit-all').onclick = () => viewport?.fit();
 const robotPanel = $('robot-center');
 new WorkspaceLayout(() => {
-  for (const property of ['left', 'right', 'top', 'max-height']) robotPanel.style.removeProperty(property);
+  for (const property of ['left', 'right', 'top', 'max-height']) {robotPanel.style.removeProperty(property);$('placement-panel').style.removeProperty(property);}
+  placement?.fit();
   fitRobotCenter();viewerWorkspace?.resetToolbar();
 });
 trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect(), (origin, dx, dy) => {
@@ -2821,6 +2842,144 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
 pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
 const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
 robotCenter=new RobotCenterWorkspace({registry:commandRegistry,getContext:()=>({owner:locationOwner(),robot:motion,model:activeModel(),path:activePath,selected:selectedIds.size===1?selectedTarget():null,allowed:robotJogAllowed()}),open:openRobotCenter,fit:fitRobotCenter,activatePath:id=>selectRobot(motion,undefined,id),selectLocation:id=>selectTarget(id),beforeJog:prepareManualJog,applyJoints:setJoints,persist,status:solverStatus,toast,onHoldChange:updateSelectionCommands});
+// Root-level placement is separate from articulation. Asset placements are
+// normalized, without the source up-axis or unit conversion.
+function placementObject(ref){
+ if(ref.kind==='asset'){
+  const asset=project.geometry.find(a=>a.id===ref.id);
+  if(!asset)throw Error('Geometry is no longer in this Study.');
+  const bound=project.robot?.assetId===asset.id;
+  const parent=asset.attachment?equipmentFlange(asset.attachment.robotId):new Matrix4();
+  if(!parent)throw Error('Attached robot flange is unavailable.');
+  const pose=[...asset.position,...asset.rotation],parentRobotId=asset.attachment?.robotId;
+  const signature=JSON.stringify([asset.assetRef,asset.units,asset.upAxis,parentRobotId??null,bound?project.mechanismId:null]);
+  return {ref:{kind:'asset',id:asset.id},name:asset.name,object:asset,pose,parent,parentName:parentRobotId?'Owning flange':'WORLD',parentRobotId,mechanismId:bound?project.mechanismId:undefined,signature};
+ }
+ const robot=robotFor(ref.id);
+ if(!robot)throw Error('Robot is no longer in this Study.');
+ // A JT-bound mechanism is moved through the bound geometry root. Its
+ // normalized asset placement and FK base are updated together.
+ if(robot===project&&project.robot?.assetId)return placementObject({kind:'asset',id:project.robot.assetId});
+ const pose=robot===project?poseValues(rootMatrix(definition(project))):[...robot.pose];
+ return {ref:{kind:'robot',id:ref.id},name:robotDisplayName(robot),object:robot,pose,parent:new Matrix4(),parentName:'WORLD',signature:JSON.stringify(robot===project?['local',project.robot?.id]:[robot.resourceId,robot.resourceVersion])};
+}
+function placementRefs(){
+ const refs=selectedViewerTargets();
+ if(!refs.length||refs.length>MAX_PLACEMENT_TARGETS)return [];
+ if(refs.every(t=>t.kind==='location'&&isCurrentLocation(t)))return refs.map(t=>({kind:'location',id:t.id,...locationOwner()}));
+ if(refs.some(t=>t.kind==='location'||t.kind==='asset'&&t.path&&t.path!=='0'||t.kind==='robot'&&t.link!==undefined))return [];
+ try{
+  const resolved=refs.map(placementObject),keys=new Set(resolved.map(e=>placementKey(e.ref)));
+  if(keys.size!==resolved.length)return [];
+  const robots=new Set(resolved.filter(e=>e.ref.kind==='robot'||e.mechanismId).map(e=>e.mechanismId??e.ref.id));
+  if(resolved.some(e=>e.parentRobotId&&robots.has(e.parentRobotId)))return [];
+  return resolved.map(e=>e.ref);
+ }catch{return [];}
+}
+function placementAvailable(){
+ return !!viewport&&!$('workspace').hidden&&!studies?.busy&&!frameDraft&&!pathPickDraft&&!playing&&!document.querySelector('dialog[open]')&&placementRefs().length>0;
+}
+function placementToken(refs){
+ const data=refs.map(ref=>{
+  if(ref.kind==='location'){
+   if(!isCurrentLocation(ref))throw Error('Operation changed.');
+   const target=activePath.targets.find(t=>t.id===ref.id);if(!target)throw Error('Location removed.');
+   return [ref,target,modelFor(motion),motion.toolLength,motion.frames];
+  }
+  const e=placementObject(ref);
+  return [e.ref,e.pose,e.signature,e.parent.toArray(),e.ref.kind==='robot'?e.object.currentJoints:e.mechanismId?project.currentJoints:null];
+ });
+ return JSON.stringify([project.worldFrameId,refs.map(placementKey),data]);
+}
+function capturePlacement(){
+ const refs=placementRefs(),locations=refs[0]?.kind==='location',entries=[];
+ for(const ref of refs){
+  if(locations){
+   const target=activePath.targets.find(t=>t.id===ref.id),assignment=locationAssignment(target),model=activeModel();
+   entries.push({ref,name:target.name,world:fk(target.joints,toolArgument(motion,assignment.toolId),model).tcp,parent:baseWorldMatrix(motion,model,assignment.baseId),parentName:frameDefinition(motion,'base',assignment.baseId).name,location:true});
+   continue;
+  }
+  const e=placementObject(ref),ownerId=e.mechanismId??(e.ref.kind==='robot'?e.ref.id:null);
+  const object=viewport.objectForPick(e.ref),objects=object?[object]:[];
+  if(ownerId)for(const asset of attachedEquipment(project,ownerId)){
+   const obj=viewport.objectForPick({kind:'asset',id:asset.id});if(obj)objects.push(obj);
+  }
+  const bounds=viewport.visibleBounds(objects);
+  entries.push({...e,world:worldPlacement(e.pose,e.parent),objects,bounds});
+ }
+ const frames=[];
+ if(JOINTS.length){
+  const model=activeModel();
+  frames.push({id:'robot-base',name:'Active robot root',matrix:rootMatrix(model)});
+  for(const f of frameOptions(motion,'base'))frames.push({id:'base:'+f.id,name:'Base: '+f.name,matrix:baseWorldMatrix(motion,model,f.id)});
+  const toolId=activeAssignment(motion).toolId;frames.push({id:'active-tcp',name:'Active TCP',matrix:fk(motion.currentJoints,toolArgument(motion,toolId),model).tcp});
+ }
+ return {refs,locations,entries,frames,token:placementToken(refs)};
+}
+function placementValid(session){
+ if(!placementAvailable())return false;
+ try{return placementToken(session.refs)===session.token&&JSON.stringify(placementRefs().map(placementKey))===JSON.stringify(session.refs.map(placementKey));}catch{return false;}
+}
+function preparePlacement(session,delta){
+ if(!placementValid(session))throw Error('Placement context changed.');
+ if(session.locations){
+  const targets=planLocationPlacement(motion,activeModel(),activePath.targets,session.refs.map(r=>r.id),delta);
+  compileProgram({...motionProject(),targets});
+  return {targets};
+ }
+ const before=session.entries.map(e=>({ref:e.ref,signature:e.signature,pose:[...e.pose]}));
+ return {before,after:planObjectPlacement(session.entries,delta)};
+}
+function applyPlacementStates(next,expected){
+ // Check all targets and ownership before mutating any. An external change to
+ // placement, geometry normalization or attachment cannot be overwritten.
+ const entries=next.map(state=>({state,entry:placementObject(state.ref)}));
+ const current=entries.map(({entry})=>({ref:entry.ref,signature:entry.signature,pose:entry.pose}));
+ if(!samePlacementState(current,expected))throw Error('Placement changed outside this history entry. No objects were changed.');
+ for(const {state,entry} of entries){
+  finitePose(state.pose);if(state.signature!==entry.signature)throw Error('Placement ownership changed.');
+ }
+ stop();
+ for(const {state,entry} of entries){
+  const {object,ref}=entry;
+  if(ref.kind==='asset'){
+   object.position=state.pose.slice(0,3);object.rotation=state.pose.slice(3);
+   if(entry.mechanismId)project.robot.baseMatrix=viewport.placement(object).toArray();
+  }else if(object===project){project.robot={...definition(project),baseMatrix:poseMatrix(state.pose).toArray()};}
+  else object.pose=[...state.pose];
+ }
+ // Rebuild transforms from authoritative stored values, not preview meshes.
+ if(project.mechanismId){viewport.model=definition(project);viewport.update(project.currentJoints,toolArgument(project,activeAssignment(project).toolId),motion===project);}
+ for(const robot of project.libraryRobots)viewport.updateLibraryRobot(robot,robot===motion,toolArgument(robot,activeAssignment(robot).toolId));
+ syncAttachedEquipment();
+ for(const {entry} of entries)if(entry.ref.kind==='asset')viewport.placeAsset(entry.ref.id);
+ if(selection?.kind==='asset'){
+  const asset=project.geometry.find(a=>a.id===selection.id);
+  if(asset)placementFields.forEach((key,i)=>{$('asset-'+key).value=i<3?asset.position[i]:asset.rotation[i-3];});
+ }else if(selection?.kind==='robot'&&motion!==project)placementFields.forEach((key,i)=>{$('library-robot-'+key).value=motion.pose[i];});
+ changed();renderObjects();renderPickReference();
+}
+function commitPlacement(session,plan){
+ if(session.locations){pathEdit('Manipulate locations',()=>{activePath.targets=plan.targets;});return;}
+ applyPlacementStates(plan.after,plan.before);placementHistory.record('Object placement',plan.before,plan.after);placement?.refresh();
+}
+function restorePlacementHistory(direction){
+ const label=direction==='undo'?placementHistory.undoLabel:placementHistory.redoLabel;
+ if(placementHistory[direction](applyPlacementStates))toast((direction==='undo'?'Undid: ':'Redid: ')+label);
+}
+function capturePlacementSnap(event,session){
+ const target=viewport.pickAt(event,false,true);
+ const ref=target?.reference;
+ if(!ref)return null;
+ const anchor=ref.anchor,entry=anchor.kind==='robot'?robotFor(anchor.id):project.geometry.find(a=>a.id===anchor.id);
+ const moving=session.entries.some(e=>e.ref.id===anchor.id&&e.ref.kind===anchor.kind||e.mechanismId===anchor.id||anchor.kind==='asset'&&entry?.attachment&&(e.ref.id===entry.attachment.robotId||e.mechanismId===entry.attachment.robotId));
+ if(moving)return null;
+ return viewport.pickWorldPoint(ref,true);
+}
+placement=new PlacementWorkspace({registry:commandRegistry,history:placementHistory,getViewport:()=>viewport,available:placementAvailable,capture:capturePlacement,valid:placementValid,prepare:preparePlacement,commit:commitPlacement,restoreHistory:restorePlacementHistory,captureSnap:capturePlacementSnap,beforeOpen:()=>{stop();$('robot-center').hidden=true;viewport.cancelPointerGesture?.();},onChange:updateSelectionCommands,toast});
+const placementPanel=$('placement-panel');
+trackDrag(placementPanel.firstElementChild,()=>placementPanel.getBoundingClientRect(),(origin,dx,dy)=>{placementPanel.style.left=Math.max(0,Math.min(innerWidth-origin.width,origin.left+dx))+'px';placementPanel.style.top=Math.max(34,origin.top+dy)+'px';placementPanel.style.right='auto';placement.fit();});
+new ResizeObserver(()=>placement.fit()).observe($('viewport'));
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
 // their state changes, including async worker results and save lifecycle.
@@ -2834,4 +2993,4 @@ for(const control of commandRegistry.targets.values())commandObserver.observe(co
 for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
 for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
 document.addEventListener('change',queueCommandRefresh);
-await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();pathEditor.refresh();robotCenter.refresh();
+await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();pathEditor.refresh();robotCenter.refresh();placement.refresh();
