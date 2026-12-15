@@ -162,7 +162,7 @@ export class Viewport {
         const start = rightStart;
         rightStart = null;
         if (start && !panning && Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 4) {
-          const target = this.pickAt(event);
+          const target = this.pickAt(event, true);
           if (target) this.onContextPick?.(target, event);
         }
         return;
@@ -182,7 +182,7 @@ export class Viewport {
     this.pickRay.setFromCamera(this.pointer, this.camera);
     if (includeLocations && this.markers.visible) {
       const marker = this.pickRay.intersectObjects(this.markers.children).find(hit => hit.object.visible);
-      if (marker) return { kind: 'location', id: marker.object.userData.targetId };
+      if (marker) return marker.object.userData.location;
     }
     const roots = [
       ...[...this.assets.values()].filter(entry => entry.wrapper.visible).map(entry => entry.wrapper),
@@ -423,7 +423,7 @@ export class Viewport {
     }
   }
 
-  setPath(traces, targets, toolLength, selectedId, model = this.model) {
+  setPath(traces, targets, toolLength, selectedId, model = this.model, owner) {
     this.clearGroup(this.path);
     this.clearGroup(this.markers);
     traces.forEach((points, i) => {
@@ -435,7 +435,7 @@ export class Viewport {
       const selected = target.id === selectedId;
       const marker = new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.022 : 0.013, 12, 12), new THREE.MeshBasicMaterial({ color: selected ? '#ff5500' : '#00d8ff', depthTest: false }));
       marker.position.copy(forward(target.joints, toolLength, model).position);
-      marker.userData.targetId = target.id;
+      marker.userData.location = { kind: 'location', id: target.id, ...owner };
       marker.renderOrder = 2;
       this.markers.add(marker);
     });
