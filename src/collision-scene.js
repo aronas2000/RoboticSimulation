@@ -1,15 +1,17 @@
 import {Matrix4} from 'three';
 import {forward} from './robot.js';
 import {COLLISION_LIMITS} from './collision.js';
+import {readMeshGeometry} from './mesh-bvh.js';
 
-// Capture serializable mesh-local bounds and link-relative transforms. Never
+// Capture immutable, shared triangle buffers and link-relative transforms. Never
 // change scene visibility, materials, joint poses, or Study documents.
 export function captureCollisionScene(viewport,study,activeId,models){
- const scene={model:models.get(activeId)??null,bodies:[],parents:{},issues:[],truncated:false};
+ const scene={model:models.get(activeId)??null,bodies:[],meshes:[],parents:{},issues:[],truncated:false};
  if(!viewport)throw Error('The Graphic Viewer is unavailable; mesh coverage cannot be checked.');
  viewport.scene.updateMatrixWorld(true);
  const robots=[...(study.mechanismId?[{...study,id:study.mechanismId,name:study.robot.name}]:[]),...(study.libraryRobots??[])];
- const inverseLinks=new Map();
+ const inverseLinks=new Map(),meshIndices=new Map();
+ let triangles=0,vertices=0;
  function warn(owner,message){scene.issues.push({...owner,message});}
  function push(mesh,owner,linkInverse){
   if(!mesh.isMesh)return;
@@ -19,15 +21,19 @@ export function captureCollisionScene(viewport,study,activeId,models){
   }
   const geometry=mesh.geometry;
   if(!geometry?.attributes?.position?.count){warn(owner,'No mesh vertices: '+owner.label+'.');return;}
-  if(!geometry.boundingBox)geometry.computeBoundingBox();
-  const box=geometry.boundingBox;
-  if(!box||box.isEmpty()||![...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)){
-   warn(owner,'Invalid mesh bounds: '+owner.label+'.');return;
+  let meshIndex=meshIndices.get(geometry);
+  if(meshIndex===undefined){
+   try{
+    const data=readMeshGeometry(geometry,{maxTriangles:COLLISION_LIMITS.maxTriangles-triangles,maxVertices:COLLISION_LIMITS.maxVertices-vertices});
+    triangles+=data.triangleCount;vertices+=data.positions.length/3;
+    meshIndex=scene.meshes.length;scene.meshes.push(data);meshIndices.set(geometry,meshIndex);
+   }catch(error){warn(owner,error.message+' '+owner.label+'.');return;}
   }
+  const data=scene.meshes[meshIndex];
   const transform=mesh.matrixWorld.clone();
   if(linkInverse)transform.premultiply(linkInverse);
   if(!transform.elements.every(Number.isFinite)){warn(owner,'Invalid mesh transform: '+owner.label+'.');return;}
-  scene.bodies.push({...owner,dynamic:Boolean(linkInverse),min:box.min.toArray(),max:box.max.toArray(),transform:transform.toArray()});
+  scene.bodies.push({...owner,dynamic:Boolean(linkInverse),meshIndex,min:data.min,max:data.max,transform:transform.toArray()});
  }
  for(const robot of robots){
   const model=models.get(robot.id);

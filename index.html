@@ -205,14 +205,14 @@
    <button id="check-collision-path" type="button" class="button">Check path</button>
    <button id="check-collision-pose" type="button" class="button">Check current pose</button>
    <button id="clear-collision-results" type="button" class="button">Clear / cancel</button>
-   <label>Show <select id="collision-filter"><option value="issues">Issues</option><option value="all">All</option><option value="overlap">Potential collisions</option><option value="clearance">Clearance warnings</option><option value="incomplete">Incomplete</option></select></label>
+   <label>Show <select id="collision-filter"><option value="issues">Issues</option><option value="all">All</option><option value="overlap">Mesh contacts</option><option value="clearance">Clearance warnings</option><option value="incomplete">Incomplete</option></select></label>
    <label><input id="collision-colors" type="checkbox" checked> Path colors</label>
    <label><input id="collision-live" type="checkbox"> Live pose checks</label>
   </div>
   <div id="collision-summary" role="status" aria-live="polite"></div>
   <div id="collision-pose-status" role="status">Live sampled checks off.</div>
-  <div id="collision-results" hidden><table class="verification-table collision-table"><thead><tr><th>Location</th><th>Set</th><th>Status</th><th>Minimum clearance lower bound</th><th>Sample</th></tr></thead><tbody id="collision-details"></tbody></table></div>
-  <p class="verification-note">Conservative mesh bounds at sampled poses; potential overlap is not exact contact. Hidden objects remain included. Other robots remain at their current poses. No actual tool geometry, continuous sweep or safety certification.</p>
+  <div id="collision-results" hidden><table class="verification-table collision-table"><thead><tr><th>Location</th><th>Set</th><th>Status</th><th>Minimum surface clearance (≥ bound)</th><th>Sample</th></tr></thead><tbody id="collision-details"></tbody></table></div>
+  <p class="verification-note">BVH triangle-surface checks at sampled poses. Distances inside the threshold are computed from triangles; ≥ indicates a lower bound (partial results are not a pass). Hidden meshes and modeled attached tools are included. Other robots are stationary. Solid containment, continuous sweep and safety certification are not covered.</p>
  </section>
  <section id="simulation-panel" class="verification-panel simulation-panel" hidden aria-label="Simulation Player and Cycle Time Analysis">
   <div class="verification-toolbar"><strong id="simulation-owner"></strong><span id="simulation-estimate"></span>
@@ -228,7 +228,7 @@
    <input id="simulation-timeline" type="range" min="0" max="1" step=".001" value="0" aria-label="Simulation time">
    <span id="simulation-time"></span>
    <label>Rate <select id="simulation-rate"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
-   <label title="Pauses sampled playback on potential overlap or incomplete collision coverage"><input id="simulation-pause-collision" type="checkbox"> Pause on collision</label>
+   <label title="Pauses sampled playback on mesh contact or incomplete collision coverage"><input id="simulation-pause-collision" type="checkbox"> Pause on collision</label>
   </div>
   <div class="simulation-state"><span id="simulation-phase"></span><span id="simulation-scope"></span></div>
   <div class="cycle-totals"><div><small>Cycle estimate</small><strong id="cycle-total"></strong></div><div><small>Movement</small><strong id="cycle-motion"></strong></div><div><small>Dwell</small><strong id="cycle-dwell"></strong></div><div><small>PTP</small><strong id="cycle-ptp"></strong></div><div><small>LIN</small><strong id="cycle-lin"></strong></div></div>
@@ -357,7 +357,7 @@
   <div class="dialog-actions"><button type="button" id="cancel-path">Cancel</button><button id="confirm-path" type="submit" class="primary"></button></div>
  </form>
 </dialog>
-<dialog id="about-dialog"><form method="dialog"><button class="dialog-close" aria-label="Close">×</button><h2>Taelox</h2><p>Browser-based JT assembly import, robot/device kinematics and motion authoring.</p><p>Studies are saved to your private account database. Imported display geometry is stored privately with the Study. Autosave keeps recovery drafts; Save commits a Study revision. Browser storage provides a temporary recovery buffer.</p><p>JT 8.x–10.x decoding is experimental. Files with external references, unsupported compression, or no tessellation may be incomplete or fail. The supplied KR 60 JT 10.6 was used as an import test.</p><p>Open kinematics metadata can be reviewed in the Kinematics Editor. Native controller behavior, coupled/closed-loop joints, calibration, collision detection and PLC simulation require additional development. KRL output remains a draft.</p><p>Shortcuts: Ctrl+S saves, Ctrl+Shift+S saves as, and Ctrl+O opens a Study. In the workspace, press Space to play or pause, T to teach, R for Robot Center, V to focus the viewport, F to fit all, and Shift+F to fit the selection.</p><p><a href="https://github.com/aronas2000/RoboticSimulation" target="_blank" rel="noopener">Source repository</a> · <a href="models/kuka-kr60-ha/LICENSE" target="_blank">Robot model license</a> · <a href="licenses/ferrojt-MIT.txt" target="_blank">JT reader license</a></p><button class="button primary full">Back to workspace</button></form></dialog>
+<dialog id="about-dialog"><form method="dialog"><button class="dialog-close" aria-label="Close">×</button><h2>Taelox</h2><p>Browser-based JT assembly import, robot/device kinematics and motion authoring.</p><p>Studies are saved to your private account database. Imported display geometry is stored privately with the Study. Autosave keeps recovery drafts; Save commits a Study revision. Browser storage provides a temporary recovery buffer.</p><p>JT 8.x–10.x decoding is experimental. Files with external references, unsupported compression, or no tessellation may be incomplete or fail. The supplied KR 60 JT 10.6 was used as an import test.</p><p>Open kinematics metadata can be reviewed in the Kinematics Editor. Native controller behavior, coupled/closed-loop joints, calibration, continuous collision detection and PLC simulation require additional development. KRL output remains a draft.</p><p>Shortcuts: Ctrl+S saves, Ctrl+Shift+S saves as, and Ctrl+O opens a Study. In the workspace, press Space to play or pause, T to teach, R for Robot Center, V to focus the viewport, F to fit all, and Shift+F to fit the selection.</p><p><a href="https://github.com/aronas2000/RoboticSimulation" target="_blank" rel="noopener">Source repository</a> · <a href="models/kuka-kr60-ha/LICENSE" target="_blank">Robot model license</a> · <a href="licenses/ferrojt-MIT.txt" target="_blank">JT reader license</a></p><button class="button primary full">Back to workspace</button></form></dialog>
 
 
 <dialog id="global-libraries-dialog" class="study-dialog" aria-labelledby="library-title">
