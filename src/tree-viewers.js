@@ -205,6 +205,12 @@ export class TreeViewers{
   }
   const n=this.current(type);return n?[n]:[];
  }
+ selectedOperationOwners(){
+  const owners=new Map();
+  const visit=node=>{if(node.owner){const owner={robotId:node.owner.robotId,pathId:node.owner.pathId};owners.set(JSON.stringify([owner.robotId,owner.pathId]),owner);}else for(const child of node.children)visit(child);};
+  for(const node of this.selectedNodes('operations'))visit(node);
+  return [...owners.values()];
+ }
  movable(type){
   const nodes=this.selectedNodes(type);
   return nodes.length&&nodes.every(n=>n.ref)?nodes.map(n=>n.ref):[];
@@ -219,7 +225,7 @@ export class TreeViewers{
    $(expand).disabled=!s.rows.some(r=>r.branch&&!r.open);
    $(collapse).disabled=!s.rows.some(r=>r.branch&&r.open);
   }
-  this.registry.refresh();
+  this.registry.refresh();this.onSelectionChanged?.();
  }
  row(type,event){const k=event.target.closest('[data-tree-key]')?.dataset.treeKey;return k?find(this.state[type].nodes,k):null;}
  toggle(type,n){const s=this.state[type];if(this.isOpen(type,n)){s.closed.add(n.key);s.opened.delete(n.key);}else{s.closed.delete(n.key);s.opened.add(n.key);}this.render(type);this.focus(type,n.key);}
@@ -294,6 +300,7 @@ export class TreeViewers{
   const [create,rename,move,remove,expand,collapse]=CONFIG[type].commands;
   const actions=[];
   if(n.owner&&s.multi.size<=1)actions.push(['Set Current Operation',()=>this.activateOperation(n.owner)]);
+  if(type==='operations'&&!this.registry.state('path-load-selected')?.disabled)actions.push(['Load in Path Editor',()=>this.registry.execute('path-load-selected')]);
   for(const id of [create,rename,move,remove,expand,collapse])if(!this.registry.state(id)?.disabled)actions.push([this.registry.state(id).label,()=>this.registry.execute(id)]);
   if(actions.length)this.showMenu(n.label,actions,event,anchor);
  }

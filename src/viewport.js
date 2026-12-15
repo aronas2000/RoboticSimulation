@@ -130,7 +130,7 @@ export class Viewport {
     this.scene.add(this.baseFrames);
     this.baseHelpers=new Map();
     this.frameConstruction=new THREE.Group();this.scene.add(this.frameConstruction);
-    this.framePickMode=false;
+    this.framePickMode=false;this.pathPickMode=false;
     this.previewPickMarker = this.createPickMarker('#00d8ff', 4);
     this.committedPickMarker = this.createPickMarker('#ff8c46', 3);
     this.orange = material('#ff5500', 0.28, 0.35);
@@ -185,8 +185,8 @@ export class Viewport {
         if(fingers.size>1){cancel();return;}
       }
       if(gesture){cancel();return;}
-      const mode=this.framePickMode?'select':this.navigationMode;
-      const action=pointerAction(mode,this.viewerPreferences.profile,event.button,event,event.pointerType);
+      const mode=this.framePickMode||this.pathPickMode?'select':this.navigationMode;
+      const action=this.pathPickMode&&event.button===0?'box-select':pointerAction(mode,this.viewerPreferences.profile,event.button,event,event.pointerType);
       if(action==='box-select')canvas.setPointerCapture(event.pointerId);
       const modified=event.ctrlKey||event.metaKey||event.shiftKey;
       // OrbitControls reverses PAN/ROTATE for modifier keys; compensate to
@@ -204,10 +204,10 @@ export class Viewport {
       if(gesture?.id===event.pointerId&&event.buttons){
         const now=pos(event);
         if(Math.hypot(now.x-gesture.start.x,now.y-gesture.start.y)>4)gesture.dragged=true;
-        if(gesture.dragged&&gesture.action==='box-select'&&!this.framePickMode)draw(selectionRectangle(gesture.start,now));
+        if(gesture.dragged&&gesture.action==='box-select'&&!this.framePickMode&&!this.pathPickMode)draw(selectionRectangle(gesture.start,now));
         return;
       }
-      if(event.buttons||this.navigationMode!=='select'&&!this.framePickMode)return;
+      if(this.pathPickMode||event.buttons||this.navigationMode!=='select'&&!this.framePickMode)return;
       const hovered=this.pickAt(event,true,true);
       this.previewPick=hovered?.reference;
       this.setHighlight('hover',this.objectForPick(hovered));
@@ -223,6 +223,8 @@ export class Viewport {
       if(!current||current.id!==event.pointerId)return;
       gesture=null;clearBox();
       const end=pos(event),dragged=current.dragged||Math.hypot(end.x-current.start.x,end.y-current.start.y)>4;
+      if(this.pathPickMode&&current.button===0){if(!dragged)this.onPathPick?.(event);return;}
+      if(this.pathPickMode&&current.button===2&&!dragged)return;
       if(current.button===2&&!dragged){
         const target=this.pickAt(event,true,true);
         if(target)this.onContextPick?.(target,event);
@@ -232,6 +234,17 @@ export class Viewport {
         }else if(!dragged)this.onPick(this.pickAt(event,true,true),event);
       }
     });
+  }
+
+  projectTracePoint(point){
+    const box=this.renderer.domElement.getBoundingClientRect();
+    if(!box.width||!box.height)return null;
+    this.camera.updateMatrixWorld(true);
+    const eye=point.clone().applyMatrix4(this.camera.matrixWorldInverse),depth=-eye.z;
+    if(depth<this.camera.near||depth>this.camera.far)return null;
+    const v=point.clone().project(this.camera);
+    if(!Number.isFinite(v.x)||!Number.isFinite(v.y))return null;
+    return {x:box.left+(v.x+1)*box.width/2,y:box.top+(1-v.y)*box.height/2,w:this.camera.isPerspectiveCamera?depth:1};
   }
 
   geometryRoots(){

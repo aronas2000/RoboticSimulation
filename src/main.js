@@ -5,6 +5,7 @@ import './workspace.css';
 import './command-workspace.css';
 import './graphic-viewer.css';
 import './tree-viewers.css';
+import './path-editor.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -16,7 +17,7 @@ import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './li
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { timingParameters, validateTiming, progressTime } from './timing.js';
-import { cycleTimeReport, stepTime, selectedPlaybackRange, jointSeries, cycleTimeCSV, samplePlayback } from './cycle-time.js';
+import { cycleTimeReport, stepTime, selectedPlaybackRange, contiguousPlaybackRange, jointSeries, cycleTimeCSV, samplePlayback } from './cycle-time.js';
 import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
 import { EQUIPMENT_CATEGORIES, MAX_EQUIPMENT_JOINTS, validateEquipment, validateEquipmentAssets, attachedEquipment, reparentEquipment } from './equipment.js';
@@ -35,6 +36,8 @@ import { shortcutCommand } from './command-catalog.js';
 import { selectionKey,updateSceneSelection } from './viewer-interactions.js';
 import { ViewerWorkspace } from './viewer-workspace.js';
 import { TreeViewers } from './tree-viewers.js';
+import { PathEditorWorkspace } from './path-editor-workspace.js';
+import { editPathCells, closestTracePoint, pickedPathLocation } from './path-editor-model.js';
 import { emptyTreeLayout,pruneTreeLayout,folderOf,treeRefKey,reorderTreeLocations } from './tree-layout.js';
 
 const $ = id => document.getElementById(id);
@@ -66,7 +69,8 @@ function motionProject() {
 let JOINTS=activeModel().joints, HOME=activeModel().home;
 const forward=(q,tool)=>fk(q,tool,activeModel());
 const inverse=(pose,q,tool)=>ik(pose,q,tool,activeModel());
-let selection = null,sceneSelections=[],viewerWorkspace,treeViewers;
+let selection = null,sceneSelections=[],viewerWorkspace,treeViewers,pathEditor;
+let pathPickDraft=null;
 let frameDraft=null;
 const expandedRobots = new Set();
 const expandedFiles=new Set(),expandedNodes=new Set();
@@ -195,7 +199,8 @@ function renderTransport() {
   const simulationLabel=playing?'Pause':'Play';
   if($('simulation-play').textContent!==simulationLabel)$('simulation-play').textContent=simulationLabel;
   $('simulation-play').disabled=$('simulation-stop').disabled=$('simulation-prev').disabled=$('simulation-next').disabled=!available;
-  $('timeline').max = $('simulation-timeline').max=duration||1;
+  $('timeline').min=$('simulation-timeline').min=playbackRange?.start??0;
+  $('timeline').max = $('simulation-timeline').max=playbackRange?.end??(duration||1);
   $('timeline').value = $('simulation-timeline').value=elapsed;
   $('timeline').disabled = $('simulation-timeline').disabled = !available;
   $('play').disabled = !available;
@@ -205,8 +210,8 @@ function renderTransport() {
   const target=activePath.targets.find(target=>target.id===activeTarget);
   $('simulation-phase').textContent=(playing?'Playing':simulationPhase==='idle'?'Ready':elapsed>=(playbackRange?.end??duration)-1e-7?'Complete':'Paused')+
     (target?' · '+target.name+' · '+(simulationPhase==='dwell'?'Dwell':'Motion'):'')+
-    (playbackRange?' · Selected location':' · Current operation');
-  $('simulation-scope').textContent=playbackRange?'Selected location: '+fixed(playbackRange.end-playbackRange.start,2)+' s':'Current operation';
+    (playbackRange?' · Selected range':' · Current operation');
+  $('simulation-scope').textContent=playbackRange?'Selected range: '+fixed(playbackRange.end-playbackRange.start,2)+' s':'Current operation';
   $('simulation-rate').value=$('playback-rate').value;
   const x=48+(duration?Math.max(0,Math.min(1,elapsed/duration)):0)*692;
   for(const marker of document.querySelectorAll('[data-time-cursor]')){marker.setAttribute('x1',x);marker.setAttribute('x2',x);}
@@ -226,20 +231,20 @@ function stop() {
 
 function applySimulationTime(time,save=false){
   if(!program?.segments.length)return;
-  elapsed=Math.max(0,Math.min(program.duration,time));
+  elapsed=Math.max(playbackRange?.start??0,Math.min(playbackRange?.end??program.duration,time));
   const state=samplePlayback(program,elapsed,playbackRange);
   activeTarget=state.targetId;
   simulationPhase=state.phase;
   playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
   setJoints(state.joints,save);
-  for(const row of $('targets-body').children)row.classList.toggle('current',row.dataset.id===activeTarget);
+  pathEditor?.syncPlayback(activeTarget);
   renderTransport();
 }
 
 function canMonitorCollision(){
   return Boolean(viewport&&JOINTS.length&&enabledCollisionSets().length);
 }
-function checkSimulationCollision(){
+function checkSimulationCollision({scanOnly=false}={}){
   if(!$('simulation-pause-collision').checked)return false;
   const scan=collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result:null;
   // Guard the entire active modeled path before moving. A collision at
@@ -249,6 +254,7 @@ function checkSimulationCollision(){
     toast(scan?.status==='overlap'?'Playback guarded: continuous scan found mesh contact. Inspect the collision or disable the guard.':'Playback guarded: run Check continuous path and resolve incomplete coverage first.',true);
     return true;
   }
+  if(scanOnly)return false;
   const result=canMonitorCollision()?currentCollisionCheck():null;
   if(result?.status==='overlap'||!result?.complete){
     playing=false;
@@ -313,6 +319,7 @@ function renderJointGraphs(){
 }
 function updateSimulationCommands(){
   $('simulation-selected').disabled=!program?.segments.length||selectedIds.size!==1;
+  $('simulation-selected-range').disabled=!program||selectedIds.size<1||!contiguousPlaybackRange(program,selectedIds)||!!frameDraft||!!pathPickDraft;
   $('simulation-full').disabled=!program?.segments.length;
   $('simulation-joint').disabled=!program?.segments.length;
   $('open-simulation').disabled=!activePath.id;
@@ -320,14 +327,22 @@ function updateSimulationCommands(){
   $('simulation-pause-collision').disabled=!available;
   if(!available)$('simulation-pause-collision').checked=false;
 }
-function playSelectedLocation(id=selectedId){
-  if(frameDraft){toast('Finish or cancel frame construction before playback.',true);return;}
-  const range=program&&selectedPlaybackRange(program,id);
-  if(!range)return;
-  stop();playbackRange=range;
-  applySimulationTime(range.start);
-  if(checkSimulationCollision())return;
-  playing=true;renderTransport();
+function playRange(range){
+ if(frameDraft||pathPickDraft){toast('Finish or cancel the active pick mode before playback.',true);return;}
+ if(!range)return;
+ stop();
+ // The continuous scan must be valid before moving to the selected start.
+ if(checkSimulationCollision({scanOnly:true}))return;
+ playbackRange=range;
+ applySimulationTime(range.start);
+ if(checkSimulationCollision())return;
+ playing=true;renderTransport();
+}
+function playSelectedLocation(id=selectedId){playRange(program&&selectedPlaybackRange(program,id));}
+function playSelectedRange(){
+ const range=program&&contiguousPlaybackRange(program,selectedIds);
+ if(!range){toast('Select contiguous locations in the current operation.',true);return;}
+ playRange(range);
 }
 
 function redrawPath() {
@@ -548,11 +563,7 @@ function setLocationSelection(id, modifiers = {}) {
 
 function selectTarget(id, reveal = true, modifiers = {}) {
   if (!setLocationSelection(id, modifiers)) return;
-  for (const row of $('targets-body').rows) {
-    const selected = selectedIds.has(row.dataset.id);
-    row.classList.toggle('selected', selected);
-    row.querySelector('[data-select-location]').setAttribute('aria-pressed', String(selected));
-  }
+  pathEditor?.syncSelection();
   $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}${selectedIds.size ? ` · ${selectedIds.size} selected` : ''}`;
   renderLocationProperties();
   updateSelectionCommands();
@@ -560,7 +571,7 @@ function selectTarget(id, reveal = true, modifiers = {}) {
   redrawPath();
   if (reveal) {
     showPaths();
-    $('targets-body').querySelector('[data-id="' + CSS.escape(id) + '"]')?.scrollIntoView({ block: 'nearest' });
+    pathEditor?.revealLocation(id);
   }
 }
 
@@ -574,42 +585,24 @@ function goToLocation(id, owner = locationOwner()) {
   setActiveFrames(locationAssignment(target));
   setJoints(target.joints);
   renderTransport();
-  for (const row of $('targets-body').rows) row.classList.remove('current');
+  pathEditor?.syncPlayback(null);
   selectTarget(id);
   toast(`Moved ${robotName()} to “${target.name}”.`);
 }
 
 function renderRows() {
-  $('target-count').textContent = `${activePath.targets.length} ${activePath.targets.length === 1 ? 'location' : 'locations'}${selectedIds.size ? ` · ${selectedIds.size} selected` : ''}`;
+  $('target-count').textContent = activePath.targets.length+' locations'+(selectedIds.size?' · '+selectedIds.size+' selected':'');
   $('path-robot').textContent = JOINTS.length ? robotName() : 'Select a robot';
   $('path-select').replaceChildren(...motion.paths.map(path => new Option(path.name, path.id)));
   $('path-select').value = activePath.id ?? '';
   $('path-select').disabled = !activePath.id;
-  $('empty-targets').hidden = activePath.targets.length !== 0;
-  const result=activeVerification();
-  const statuses=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
-  const collisionStates=new Map(collisionResult?.result.rows.map(row=>[row.id,row.status])??[]);
-  const durations=new Map(program?.segments.map(segment=>[segment.targetId,segment.duration])??[]);
-  $('targets-body').innerHTML = activePath.targets.map((target, i) => {
-    const pose = targetPose(target);
-    const names=frameNames(locationAssignment(target));
-    return `<tr data-id="${escape(target.id)}" class="${selectedIds.has(target.id) ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
-      <td class="target-index"><button type="button" class="location-index" data-select-location aria-label="Select ${escape(target.name)}" aria-pressed="${selectedIds.has(target.id)}">${String(i + 1).padStart(2, '0')}</button></td>
-      <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
-      <td><select class="motion-select ${target.motion === 'LIN' ? 'lin' : ''}" aria-label="Target ${i + 1} motion"><option${target.motion === 'PTP' ? ' selected' : ''}>PTP</option><option${target.motion === 'LIN' ? ' selected' : ''}>LIN</option></select></td>
-      <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
-      <td class="target-timing">${timingParameters(target).accelerationPct}%</td><td class="target-timing">${fixed(timingParameters(target).dwellSeconds,2)}</td><td class="target-timing">${durations.has(target.id)?fixed(durations.get(target.id),2):'—'}</td>
-      <td class="target-frame" title="${escape(names.tool)}">${escape(names.tool)}</td><td class="target-frame" title="${escape(names.base)}">${escape(names.base)}</td>
-      <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
-      <td class="target-verification">${verificationBadge(statuses.get(target.id))}</td>
-      <td class="target-verification">${collisionBadge(collisionStates.get(target.id))}</td>
-      <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
-  }).join('');
+  pathEditor?.render();
   renderLocationProperties();
   updateSelectionCommands();
 }
 
 function compile() {
+  cancelPathPick();
   stop();
   checkVerificationContext();
   invalidateCollisionContext();
@@ -927,7 +920,7 @@ function updateSelectionCommands() {
   updateCollisionCommands();
   updateSimulationCommands();
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selectedViewerTargets());
-  viewerWorkspace?.refresh();treeViewers?.refresh();
+  viewerWorkspace?.refresh();treeViewers?.refresh();pathEditor?.refresh();refreshPathPickCommands();
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
   $('open-frame-builder').disabled=!JOINTS.length||!viewport;
 }
@@ -1058,7 +1051,7 @@ function teachLocation(index = activePath.targets.length) {
     setLocationSelection(target.id);
   });
   showPaths();
-  $('targets-body').querySelector('[data-id="' + CSS.escape(selectedId ?? '') + '"]')?.scrollIntoView({block:'nearest'});
+  pathEditor?.revealLocation(selectedId);
 }
 
 function deleteLocations(label = 'Delete locations') {
@@ -1160,44 +1153,57 @@ $('location-offset-form').onsubmit = event => {
   } catch (error) { toast(error.message, true); }
 };
 
-$('targets-body').addEventListener('click', event => {
-  const row = event.target.closest('tr');
-  if (!row) return;
-  if (event.target.closest('.target-go')) goToLocation(row.dataset.id);
-  else if (!event.target.closest('input,select')) selectTarget(row.dataset.id, true, event);
-  else if (!selectedIds.has(row.dataset.id) || selectedIds.size !== 1) selectTarget(row.dataset.id, false);
-});
-$('targets-body').addEventListener('contextmenu', event => {
-  const row = event.target.closest('tr');
-  if (!row || event.target.closest('input,select')) return;
-  event.preventDefault();
-  showLocationActions(row.dataset.id, event, row.getBoundingClientRect());
-});
 $('go-to-location').onclick = () => { if (selectedIds.size === 1) goToLocation(selectedId); };
-$('targets-body').addEventListener('change', event => {
-  const row = event.target.closest('tr');
-  const target = activePath.targets.find(t => t.id === row?.dataset.id);
-  if (!target) return;
-  const input = event.target;
-  if (input.classList.contains('target-name')) {
-    if (!input.value.trim()) { input.value = target.name; return; }
-    pathEdit('Rename location', () => { target.name = input.value.trim().slice(0, 64); });
-  } else if (input.classList.contains('motion-select')) {
-    pathEdit('Change location motion', () => {
-      const updated=batchLocations([target],[target.id],{motion:input.value})[0];
-      target.motion=updated.motion;target.speed=updated.speed;
-      if(updated.olp)target.olp=updated.olp;else delete target.olp;
-    });
-  } else if (input.classList.contains('target-speed')) {
-    const value = Number(input.value);
-    if (!input.value.trim() || !Number.isFinite(value) || value < 1 || value > (target.motion === 'PTP' ? 100 : 2000)) {
-      input.value = target.speed;
-      toast('Enter a speed of 1–100% for PTP, or 1–2000 mm/s for LIN.', true);
-      return;
-    }
-    pathEdit('Change location speed', () => { target.speed = value; });
-  }
-});
+// Professional Path Editor owns all grid interaction and atomic cell edits.
+function editGridCells(owner,patches,label){
+ if(!owner||!isCurrentLocation(owner)||!activePath.id||frameDraft||pathPickDraft||studies?.busy)throw Error('The current operation is not editable.');
+ const next=editPathCells(motion,activeModel(),activePath.targets,patches);
+ pathEdit(label,()=>{activePath.targets=next;});
+}
+function refreshPathPickCommands(){
+ $('path-add-by-pick').disabled=!viewport||!activePath.id||!program?.segments.length||!traces.length||!canTeach()||!!frameDraft||!!pathPickDraft;
+ $('path-cancel-pick').disabled=!pathPickDraft;
+ $('path-add-by-pick').setAttribute('aria-pressed',String(!!pathPickDraft));
+}
+function cancelPathPick(){
+ if(!pathPickDraft)return;
+ pathPickDraft=null;
+ $('path-pick-instruction').hidden=true;
+ if(viewport){viewport.pathPickMode=false;viewport.element.classList.remove('path-picking');viewport.cancelPointerGesture?.();}
+ refreshPathPickCommands();updateSimulationCommands();pathEditor?.refresh();
+}
+function startPathPick(){
+ if(!viewport||!program?.segments.length||!canTeach()||frameDraft)return;
+ stop();
+ if(!$('show-path').checked){$('show-path').checked=true;$('show-path').dispatchEvent(new Event('change'));}
+ viewerWorkspace?.setMode('select');
+ pathPickDraft={owner:locationOwner(),program,world:project.worldFrameId};
+ viewport.pathPickMode=true;viewport.element.classList.add('path-picking');
+ $('path-pick-instruction').hidden=false;
+ $('path-pick-instruction').textContent='Add Location by Pick: click a displayed path segment. Esc cancels.';
+ refreshPathPickCommands();updateSimulationCommands();pathEditor?.refresh();viewport.element.focus({preventScroll:true});
+}
+function capturePathPick(event){
+ const draft=pathPickDraft;
+ if(!draft)return;
+ if(studies?.busy||draft.world!==project.worldFrameId||draft.program!==program||!isCurrentLocation(draft.owner)||!canTeach()){cancelPathPick();toast('Operation changed. Start Add Location by Pick again.',true);return;}
+ try{
+  if(!viewport.path.visible)throw Error('Display the current path before picking.');
+  const hit=closestTracePoint(traces,point=>viewport.projectTracePoint(point),{x:event.clientX,y:event.clientY});
+  if(!hit)throw Error('Pick within 10 pixels of a displayed path segment.');
+  const {index,location}=pickedPathLocation(program,activePath.targets,hit);
+  const next=[...activePath.targets];next.splice(index,0,location);
+  // Inserting a sampled via point changes stop-to-stop timing and can
+  // change LIN solving. Reject an uncompilable split before mutating.
+  compileProgram({...motionProject(),targets:next});
+  cancelPathPick();
+  pathEdit('Add location by pick',()=>{activePath.targets=next;setLocationSelection(location.id);});
+  showPaths();pathEditor?.revealLocation(location.id);
+  toast('Added '+location.name+' on the current path. Recheck verification and collisions.');
+ }catch(error){toast(error.message,true);}
+}
+$('path-add-by-pick').onclick=startPathPick;
+$('path-cancel-pick').onclick=cancelPathPick;
 
 $('apply-tcp').addEventListener('click', () => {
   const entries = ['x', 'y', 'z', 'a', 'b', 'c'].map(key => [key, $(`tcp-${key}`).value]);
@@ -1226,11 +1232,12 @@ $('tool-length').addEventListener('change', event => {
 });
 
 function togglePlayback() {
-  if(frameDraft){toast('Finish or cancel frame construction before playback.',true);return;}
+  if(frameDraft||pathPickDraft){toast('Finish or cancel the active pick mode before playback.',true);return;}
   if (!program?.segments.length) return;
   if (playing) { pauseSimulation(); return; }
   const end=playbackRange?.end??program.duration;
   if(elapsed>=end-1e-7)elapsed=playbackRange?.start??0;
+  if(checkSimulationCollision({scanOnly:true}))return;
   applySimulationTime(elapsed);
   if(checkSimulationCollision())return;
   playing = true;
@@ -1242,8 +1249,11 @@ function resetPlayback(){
   renderTransport();renderRows();
 }
 function seekSimulation(time){
-  stop();
+  if(frameDraft||pathPickDraft)return;
+  if(checkSimulationCollision({scanOnly:true}))return;
+  if(playing)pauseSimulation();
   applySimulationTime(time,true);
+  if($('simulation-pause-collision').checked)checkSimulationCollision();
 }
 $('play').addEventListener('click',togglePlayback);
 $('simulation-play').onclick=togglePlayback;
@@ -1253,9 +1263,10 @@ $('timeline').addEventListener('input',event=>seekSimulation(Number(event.target
 $('simulation-timeline').oninput=event=>seekSimulation(Number(event.target.value));
 $('simulation-rate').onchange=event=>{$('playback-rate').value=event.target.value;renderTransport();};
 $('playback-rate').onchange=renderTransport;
-$('simulation-prev').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,-1));};
-$('simulation-next').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,1));};
+$('simulation-prev').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,-1,playbackRange));};
+$('simulation-next').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,1,playbackRange));};
 $('simulation-selected').onclick=()=>{if(selectedIds.size===1)playSelectedLocation();};
+$('simulation-selected-range').onclick=playSelectedRange;
 $('simulation-full').onclick=()=>{stop();elapsed=0;togglePlayback();};
 $('simulation-tab').onclick=$('open-simulation').onclick=showSimulation;
 $('simulation-joint').onchange=renderJointGraphs;
@@ -1326,6 +1337,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault();commandWorkspace?.focusSearch();return;
   }
   if(workspace&&!mod&&event.key==='Escape'){
+    if(pathPickDraft){event.preventDefault();cancelPathPick();return;}
     if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
     if($('selection-actions').matches(':popover-open')||$('quick-access-menu').matches(':popover-open'))return;
     if(!editingText){const cancelled=viewport?.cancelPointerGesture?.();if(cancelled)return;if(viewerWorkspace?.mode!=='select'){viewerWorkspace?.setMode('select');return;}clearSelection();}
@@ -1447,7 +1459,7 @@ function clearSelection() {
   $('selection-actions').hidePopover();
   if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
   resetLocationSelection();
-  selection = null;sceneSelections=[];treeViewers?.clearObjectSelection();
+  selection = null;sceneSelections=[];treeViewers?.clearObjectSelection();pathEditor?.clearCellSelection();
   $('location-properties').hidden = $('location-batch-form').hidden = true;
   viewport?.select(null);
   $('asset-properties').hidden = true;
@@ -1461,6 +1473,7 @@ function clearSelection() {
 }
 
 function selectRobot(robot, link, pathId) {
+  cancelPathPick();
   if(frameDraft&&frameDraft.owner!==robot)closeFrameBuilder();
   $('location-properties').hidden = $('location-batch-form').hidden = true;
   if (selection?.kind === 'location') selection = null;
@@ -1546,7 +1559,7 @@ function selectedViewerTargets(){
  return sceneSelections;
 }
 function handleViewerBox(targets,modifiers={}){
- if(frameDraft)return;
+ if(frameDraft||pathPickDraft)return;
  const objects=targets.filter(t=>t.kind==='asset'||t.kind==='robot');
  const locations=targets.filter(t=>t.kind==='location'&&isCurrentLocation(t));
  // Object and location editing have separate ownership contracts.
@@ -1561,6 +1574,7 @@ function handleViewerBox(targets,modifiers={}){
  if(!modifiers.ctrlKey&&!modifiers.metaKey&&!modifiers.shiftKey)clearSelection();
 }
 function handleViewportPick(target, modifiers = {}) {
+  if(pathPickDraft)return;
   if(frameDraft){captureFrameReference(target?.reference);return;}
   if(!target){if(!modifiers.ctrlKey&&!modifiers.metaKey&&!modifiers.shiftKey)clearSelection();return;}
   if(target.kind==='location'){
@@ -1607,7 +1621,7 @@ function renderObjects(){
  $('open-equipment').disabled=!eligibleEquipment().length;
 }
 async function replaceStudy(candidate) {
- closeFrameBuilder();
+ cancelPathPick();closeFrameBuilder();
  candidate=upgradeStudyPaths(candidate,studies.store.resolveResource);
  const scenes=await Promise.all(candidate.geometry.map(asset=>parseGLB(fromBase64(asset.base64))));
  if(!viewportAttempted){
@@ -1618,6 +1632,7 @@ async function replaceStudy(candidate) {
    viewport.onPickPreview=displayPickPreview;
    viewport.onContextPick=showSelectionActions;
    viewport.onBoxPick=handleViewerBox;
+   viewport.onPathPick=capturePathPick;
    viewerWorkspace?.applyToViewport();}
   catch(error){$('webgl-error').hidden=false;toast(`3D setup: ${error.message}`,true);}
  }
@@ -1627,7 +1642,7 @@ async function replaceStudy(candidate) {
  cancelVerification();verificationCache.clear();verificationFailure=null;
  resetCollisionState();
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;sceneSelections=[];
- treeViewers?.reset();
+ treeViewers?.reset();pathEditor?.reset();
  activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
  clearSelection();
@@ -1779,7 +1794,7 @@ function renameTreeOperation(row,name){
  if(!location&&robot.paths.some(p=>p!==path&&p.name.toLowerCase()===name.toLowerCase()))throw Error('Enter a unique path name for this robot.');
  if(location){if(location.name===name)return;const wasActive=robot===motion&&path===activePath;if(!wasActive)throw Error('Set this operation current before editing its locations.');pathEdit('Rename location',()=>{location.name=name;});}
  else if(robot===motion&&path===activePath)pathEdit('Rename path',()=>{path.name=name;});
- else {stop();path.name=name;persist();renderOperations();}
+ else {stop();path.name=name;persist();renderOperations();renderRows();}
 }
 function reorderOperationLocations(source,destination,before){
  if(!isCurrentLocation(source)||!isCurrentLocation(destination))throw Error('Set the same operation current before reordering its locations.');
@@ -1788,6 +1803,7 @@ function reorderOperationLocations(source,destination,before){
 }
 
 function showPaths() {
+  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
   switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0);
 }
 
@@ -1881,13 +1897,13 @@ function showLocationActions(id, event, anchor) {
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
-    ['Offset selected locations', 'location-offset'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
+    ['Offset selected locations', 'location-offset'], ['Add Location by Pick','path-add-by-pick'], ['Play Selected Range','simulation-selected-range'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
   ].filter(([, command]) => !commandRegistry?.state(command)?.disabled).map(([label, command]) => [label, () => commandRegistry?.execute(command)]);
   if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
 }
 
 function showSelectionActions(target, event) {
-  if(frameDraft)return;
+  if(frameDraft||pathPickDraft)return;
   const anchor = event.target.getBoundingClientRect();
   if (target.kind === 'location') {
     if (!isCurrentLocation(target)) return;
@@ -2585,6 +2601,7 @@ function ensureFrameContext(){
  return true;
 }
 function openFrameBuilder({kind='tool',id='',name='',reference}={}){
+ cancelPathPick();
  if(!viewport||!JOINTS.length||!activePath.id){toast('Activate a robot with an available Graphic Viewer first.',true);return;}
  closeFrameBuilder();stop();$('robot-center').hidden=true;
  frameDraft={owner:motion,context:constructionContext(),kind,id,name,points:[],captureIndex:0,lastContextCheck:0};
@@ -2759,7 +2776,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
+ if(welcome){cancelPathPick();closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
  else { renderOperations(); requestAnimationFrame(()=>{viewport?.resize();viewport?.fit('iso');viewerWorkspace?.refresh();}); }
  commandWorkspace?.closeSearch();commandWorkspace?.refresh();
 }});
@@ -2773,7 +2790,7 @@ commandRegistry=new CommandRegistry({
 });
 commandWorkspace=mountCommandWorkspace(commandRegistry);
 viewerWorkspace=new ViewerWorkspace({registry:commandRegistry,getViewport:()=>viewport,getSelection:selectedViewerTargets,onSelect:handleViewerBox,onClear:clearSelection,onChange:()=>{updateSelectionCommands();redrawPath();renderObjects();}});
-treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getViewport:()=>viewport,getRobots:studyRobots,robotId,modelFor,robotName:robotDisplayName,getActive:()=>({robotId:robotId(motion),pathId:activePath.id,locationIds:selectedIds}),getBrowsed:()=>browsedOperation,getObjectSelection:()=>sceneSelections,selectedObject:isSceneSelected,selectObjects:selectSceneTargets,clearScene:clearSelection,clearBrowse:()=>{browsedOperation=null;renderOperations();},browseOperation:browseTreeOperation,activateOperation:activateTreeOperation,renameOperation:renameTreeOperation,reorderLocations:reorderOperationLocations,visibility:setObjectVisibility,objectMenu:showSelectionActions,locationMenu:showLocationActions,showMenu:showCommandMenu,verification:verifiedPath,verificationBadge,categoryName:key=>EQUIPMENT_CATEGORIES[key]??'Equipment',persist,toast,onRenameObject:(target,name)=>{
+treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getViewport:()=>viewport,getRobots:studyRobots,robotId,modelFor,robotName:robotDisplayName,getActive:()=>({robotId:robotId(motion),pathId:activePath.id,locationIds:selectedIds}),getBrowsed:()=>browsedOperation,onSelectionChanged:()=>pathEditor?.refresh(),getObjectSelection:()=>sceneSelections,selectedObject:isSceneSelected,selectObjects:selectSceneTargets,clearScene:clearSelection,clearBrowse:()=>{browsedOperation=null;renderOperations();},browseOperation:browseTreeOperation,activateOperation:activateTreeOperation,renameOperation:renameTreeOperation,reorderLocations:reorderOperationLocations,visibility:setObjectVisibility,objectMenu:showSelectionActions,locationMenu:showLocationActions,showMenu:showCommandMenu,verification:verifiedPath,verificationBadge,categoryName:key=>EQUIPMENT_CATEGORIES[key]??'Equipment',persist,toast,onRenameObject:(target,name)=>{
  if(target.kind==='robot'){const robot=robotFor(target.id);if(!robot||robot===project||target.link!==undefined)throw Error('Only library robot instances can be renamed.');robot.name=name;}
  else {const asset=project.geometry.find(a=>a.id===target.id);if(!asset||target.path)throw Error('Only imported object roots can be renamed.');asset.name=name;}
  if(sceneSelections.length===1&&isSceneSelected(target)){
@@ -2781,7 +2798,9 @@ treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getVi
  }
  renderPickReference();renderRobotCenter();persist();renderOperations();renderObjects();
 }});
-renderOperations();renderObjects();
+pathEditor=new PathEditorWorkspace({registry:commandRegistry,getOperations:()=>studyRobots().flatMap(robot=>robot.paths.map(path=>({owner:{robotId:robotId(robot),pathId:path.id},robot,path,model:modelFor(robot),robotName:robotDisplayName(robot)}))),getActive:()=>({...locationOwner(),locationIds:selectedIds,activeTarget}),getSelectedOperations:()=>treeViewers?.selectedOperationOwners()??[],clearActiveSelection:()=>{if(selectedIds.size)clearSelection();},getCanEdit:owner=>!!owner&&isCurrentLocation(owner)&&!!activePath.id&&!frameDraft&&!pathPickDraft&&!studies?.busy,showPanel:()=>{if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}},showPaths,selectLocation:selectTarget,activateOperation:activateTreeOperation,goTo:goToLocation,editCells:editGridCells,locationMenu:showLocationActions,showMenu:showCommandMenu,verificationBadge,collisionBadge,toast,operationData:(op,current)=>({verification:new Map(verifiedPath(op.robot,op.path)?.locations.map(row=>[row.id,row.status])??[]),collision:new Map(current&&collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result.rows.map(row=>[row.id,row.status]):[]),durations:new Map(current?program?.segments.map(segment=>[segment.targetId,segment.duration])??[]:[])})});
+const loadFromTree=document.createElement('button');loadFromTree.className='tree-tool-button';$('operation-tree-tools').append(commandRegistry.register('path-load-selected',loadFromTree,{iconOnly:true}));
+renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe
 // their state changes, including async worker results and save lifecycle.
 let commandRefreshQueued=false;
@@ -2794,4 +2813,4 @@ for(const control of commandRegistry.targets.values())commandObserver.observe(co
 for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
 for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
 document.addEventListener('change',queueCommandRefresh);
-await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();
+await studies.init();commandWorkspace.refresh();viewerWorkspace.refresh();treeViewers.refresh();pathEditor.refresh();

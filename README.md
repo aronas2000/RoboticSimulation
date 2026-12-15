@@ -81,3 +81,5 @@ The [PS-style ribbon and command architecture](docs/RIBBON_COMMANDS.md) organize
 See [Graphic Viewer navigation and selection](docs/GRAPHIC_VIEWER.md) for the PS-style mouse profile, view commands, picking behavior, multi-selection, and display mask limitations.
 
 See [Object and Operation Viewers](docs/TREE_VIEWERS.md) for persistent organizational hierarchies and their interaction/ownership contract.
+
+See [Professional Path Editor](docs/PATH_EDITOR.md) for multi-operation loading, column preferences, cell editing, path insertion and range playback.
