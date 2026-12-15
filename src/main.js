@@ -15,6 +15,7 @@ import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
+import { frameSettings, frameOptions, frameDefinition, activeAssignment, locationAssignment, toolArgument, baseWorldMatrix, tcpInBase, validateFrameConfig, validateFrameAssignment, upsertFrame, deleteFrame } from './frames.js';
 import { selectLocations, selectedLocations, moveLocations, reverseLocations, insertionIndex, copyLocations, batchLocations, transformLocations, CommandHistory } from './path-editing.js';
 import { bindRibbonTabs, trackDrag, WorkspaceLayout } from './workspace-layout.js';
 
@@ -34,11 +35,12 @@ const robotId = robot => robot === project ? project.mechanismId : robot.id;
 const studyRobots = () => [...(project.mechanismId ? [project] : []), ...project.libraryRobots];
 const resourceFor = instance => studies.store.resolveResource(instance.resourceId, instance.resourceVersion);
 const activeModel = () => motion === project ? definition(project) : libraryRobotModel(motion, resourceFor(motion));
-function motionProject(world = true) {
-  const robot = world || motion === project ? activeModel() : resourceFor(motion).model;
+function motionProject() {
+  // Export needs the actual robot-root transform to express WORLD bases in robot coordinates.
+  const robot = activeModel();
   return {
     version: 2, model: robot.id, robot, name: project.name, geometry: motion === project ? project.geometry : [],
-    toolLength: motion.toolLength, currentJoints: motion.currentJoints,
+    toolLength: motion.toolLength, currentJoints: motion.currentJoints, ...(motion.frames ? {frames:motion.frames} : {}),
     startJoints: activePath.startJoints, targets: activePath.targets,
   };
 }
@@ -61,6 +63,7 @@ let traces = [];
 let playing = false;
 let elapsed = 0;
 let activeTarget = null;
+let playbackFrameTarget = null;
 let viewport;
 let toastTimer;
 let viewportAttempted=false;
@@ -82,24 +85,61 @@ function solverStatus(message = 'Joint limits OK', error = false) {
   $('solver-status').lastElementChild.textContent = message;
 }
 
+function liveAssignment() {
+  return playbackFrameTarget ? locationAssignment(playbackFrameTarget) : activeAssignment(motion);
+}
+
+function frameNames(assignment) {
+  return {tool:frameDefinition(motion,'tool',assignment.toolId).name,base:frameDefinition(motion,'base',assignment.baseId).name};
+}
+
+function targetPose(target) {
+  const {toolId,baseId}=locationAssignment(target);
+  return tcpInBase(motion,activeModel(),baseId,forward(target.joints,toolArgument(motion,toolId)).tcp);
+}
+
+function renderFrameControls() {
+  const active=activeAssignment(motion);
+  for (const [kind,id] of [['tool',active.toolId],['base',active.baseId]]) {
+    const select=$('active-'+kind);
+    select.replaceChildren(...frameOptions(motion,kind).map(frame=>new Option(frame.name,frame.id)));
+    select.value=id;
+    select.disabled=!JOINTS.length;
+  }
+  $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
+  $('tool-length').disabled=!JOINTS.length;
+  $('tool-length').value=motion.toolLength;
+  const names=frameNames(active);
+  $('jog-frame-label').textContent=names.tool+' · '+names.base+' · mm / degrees';
+}
+
 function renderLive() {
   if(!JOINTS.length){
-    for(const key of ['x','y','z','a','b','c'])$(`live-${key}`).textContent='—';
-    viewport?.update([],0);return;
+    for(const key of ['x','y','z','a','b','c'])$('live-'+key).textContent='—';
+    $('live-frame-label').textContent='Tool center point · No robot';
+    viewport?.update([],0);
+    viewport?.setBaseFrames(null);
+    return;
   }
   motion.currentJoints.forEach((q, i) => {
-    const input = $(`joint-${i}`);
+    const input = $('joint-'+i);
     if (document.activeElement !== input) input.value = fixed(q, 2);
-    $(`slider-${i}`).value = q;
+    $('slider-'+i).value = q;
   });
-  const pose = poseFromMatrix(forward(motion.currentJoints, motion.toolLength).tcp);
-  Object.entries(pose).forEach(([key, value]) => {
-    $(`live-${key}`).textContent = fixed(value) + ('abc'.includes(key) ? '°' : '');
-    const input = $(`tcp-${key}`);
-    if (document.activeElement !== input) input.value = fixed(value, 2);
+  const model=activeModel(), active=activeAssignment(motion), live=liveAssignment();
+  const tool=toolArgument(motion,live.toolId);
+  const livePose=tcpInBase(motion,model,live.baseId,forward(motion.currentJoints,tool).tcp);
+  const jogPose=playbackFrameTarget?tcpInBase(motion,model,active.baseId,forward(motion.currentJoints,toolArgument(motion,active.toolId)).tcp):livePose;
+  const names=frameNames(live);
+  $('live-frame-label').textContent=names.tool+' · '+names.base+(playbackFrameTarget?' · Simulation':'');
+  Object.entries(livePose).forEach(([key,value]) => {
+    $('live-'+key).textContent = fixed(value) + ('abc'.includes(key) ? '°' : '');
+    const input = $('tcp-'+key);
+    if (document.activeElement !== input) input.value = fixed(jogPose[key], 2);
   });
-  if (motion === project) viewport?.update(motion.currentJoints, motion.toolLength);
-  else viewport?.updateLibraryRobot(motion, true);
+  if (motion === project) viewport?.update(motion.currentJoints,tool);
+  else viewport?.updateLibraryRobot(motion,true,tool);
+  viewport?.setBaseFrames(motion,model,live.baseId,$('show-frames').checked && motion.visible!==false);
 }
 
 function setJoints(joints, save = true) {
@@ -121,11 +161,12 @@ function renderTransport() {
 
 function stop() {
   if (playing) { playing = false; persist(); }
+  if (playbackFrameTarget) { playbackFrameTarget=null; renderLive(); }
   renderTransport();
 }
 
 function redrawPath() {
-  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner());
+  viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner(), motion);
 }
 
 function selectedTarget() { return activePath.targets.find(target => target.id === selectedId); }
@@ -149,6 +190,13 @@ function renderLocationProperties() {
   $('location-motion').textContent = common('motion') ? targets[0].motion : 'Mixed';
   $('location-speed').textContent = common('motion') && common('speed')
     ? targets[0].speed + (targets[0].motion === 'PTP' ? '%' : ' mm/s') : 'Mixed';
+  const assignments=targets.map(locationAssignment);
+  for(const [kind,field] of [['tool','toolId'],['base','baseId']]) {
+    const commonId=assignments.every(item=>item[field]===assignments[0][field])?assignments[0][field]:null;
+    $('location-'+kind).textContent=commonId?frameDefinition(motion,kind,commonId).name:'Mixed';
+    $('batch-'+kind).replaceChildren(new Option('Leave unchanged',''),...frameOptions(motion,kind).map(frame=>new Option(frame.name,frame.id)));
+    $('batch-'+kind).value='';
+  }
   $('batch-motion').value = '';
   $('batch-speed').value = '';
 }
@@ -209,6 +257,7 @@ function goToLocation(id, owner = locationOwner()) {
   stop();
   elapsed = 0;
   activeTarget = null;
+  setActiveFrames(locationAssignment(target));
   setJoints(target.joints);
   renderTransport();
   for (const row of $('targets-body').rows) row.classList.remove('current');
@@ -224,12 +273,14 @@ function renderRows() {
   $('path-select').disabled = !activePath.id;
   $('empty-targets').hidden = activePath.targets.length !== 0;
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
-    const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
+    const pose = targetPose(target);
+    const names=frameNames(locationAssignment(target));
     return `<tr data-id="${escape(target.id)}" class="${selectedIds.has(target.id) ? 'selected' : ''} ${target.id === activeTarget ? 'current' : ''}">
       <td class="target-index"><button type="button" class="location-index" data-select-location aria-label="Select ${escape(target.name)}" aria-pressed="${selectedIds.has(target.id)}">${String(i + 1).padStart(2, '0')}</button></td>
       <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
       <td><select class="motion-select ${target.motion === 'LIN' ? 'lin' : ''}" aria-label="Target ${i + 1} motion"><option${target.motion === 'PTP' ? ' selected' : ''}>PTP</option><option${target.motion === 'LIN' ? ' selected' : ''}>LIN</option></select></td>
       <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
+      <td class="target-frame" title="${escape(names.tool)}">${escape(names.tool)}</td><td class="target-frame" title="${escape(names.base)}">${escape(names.base)}</td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
@@ -259,7 +310,7 @@ function compile() {
     toast(programError, true);
   }
   exportError='';
-  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(false), { pathName: activePath.name }).source;}
+  try{$('krl-preview').textContent=programError?`Export blocked: ${programError}`:exportKRL(motionProject(), { pathName: activePath.name }).source;}
   catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
   renderTransport();
   renderRows();
@@ -269,6 +320,8 @@ function compile() {
 
 function changed() {
   compile();
+  renderFrameControls();
+  renderLive();
   persist();
 }
 
@@ -293,7 +346,8 @@ function download(filename, content, type) {
 
 function moveTCP(pose) {
   stop();
-  const solution = inverse(matrixFromPose(pose), motion.currentJoints, motion.toolLength);
+  const {toolId,baseId}=activeAssignment(motion);
+  const solution = inverse(baseWorldMatrix(motion,activeModel(),baseId).multiply(matrixFromPose(pose)), motion.currentJoints, toolArgument(motion,toolId));
   if (!solution.ok) {
     solverStatus('TCP unreachable from this configuration', true);
     toast('No joint solution found within the model limits. The robot pose was kept.', true);
@@ -333,6 +387,7 @@ function updateSelectionCommands() {
   $('update-target').disabled = robotCommandUnavailable || selectedIds.size !== 1;
   $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || !activePath.targets.length;
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
+  $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
 }
 
 function canTeach() {
@@ -348,6 +403,7 @@ function buildJog() {
  $('active-model').textContent=robotName();
  $('robot-center-model').textContent=empty ? '' : `Active robot · ${robotName()}`;
  renderRobotCenter();
+ renderFrameControls();
  $('joint-inputs').innerHTML=JOINTS.map((joint,i)=>`<div class="joint-row"><label class="joint-label" for="joint-${i}"><strong>${escape(joint.name)}</strong><span>${joint.type==='prismatic'?'Linear':'Revolute'}</span><div class="joint-value"><input id="joint-${i}" data-joint="${i}" type="number" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint angle"><span>${joint.type==='prismatic'?'mm':'°'}</span></div></label><input id="slider-${i}" data-joint="${i}" class="joint-slider" type="range" min="${joint.min}" max="${joint.max}" step=".1" aria-label="${escape(joint.name)} joint slider"><div class="joint-limits"><span>${fixed(joint.min)}</span><span>${fixed(joint.max)}</span></div></div>`).join('');
 }
 buildJog();
@@ -370,7 +426,7 @@ $('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-ta
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
-  return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths),
+  return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths), frames: structuredClone(motion.frames), toolLength: motion.toolLength,
     selectedIds: [...selectedIds], primary: selectedId, anchor: selectionAnchor };
 }
 
@@ -389,6 +445,8 @@ function restorePathSnapshot(state) {
   if (!robot) throw Error('The original robot is no longer in this Study.');
   stop();
   robot.paths = state.paths;
+  robot.toolLength=state.toolLength;
+  if(state.frames)robot.frames=state.frames;else delete robot.frames;
   selectRobot(robot, undefined, state.pathId);
   applyLocationSelection(state.selectedIds, state.primary, state.anchor);
   changed();
@@ -425,7 +483,11 @@ function updatePathCommands() {
   $('delete-target').disabled = !count;
   $('location-copy').disabled = $('location-cut').disabled = !count;
   $('location-duplicate').disabled = !count || count > capacity;
-  $('location-paste').disabled = !activePath.id || !locationClipboard || locationClipboard.robotId !== robotId(motion) || locationClipboard.targets.length > capacity;
+  let clipboardValid=false;
+  if(locationClipboard?.robotId===robotId(motion)){
+    try{locationClipboard.targets.forEach(target=>validateFrameAssignment(target,motion.frames));clipboardValid=true;}catch{}
+  }
+  $('location-paste').disabled = !activePath.id || !clipboardValid || locationClipboard.targets.length > capacity;
   $('location-reverse').disabled = count < 2;
   $('location-insert-before').disabled = $('location-insert-after').disabled = !count || capacity < 1;
   $('location-offset').disabled = !count;
@@ -439,7 +501,7 @@ function teachLocation(index = activePath.targets.length) {
   if (!canTeach()) return;
   pathEdit('Teach location', () => {
     const target = { id: crypto.randomUUID(), name: 'Target ' + String(activePath.targets.length + 1).padStart(2, '0'),
-      joints: [...motion.currentJoints], motion: 'PTP', speed: 30 };
+      joints: [...motion.currentJoints], motion: 'PTP', speed: 30, ...activeAssignment(motion) };
     activePath.targets.splice(index, 0, target);
     setLocationSelection(target.id);
   });
@@ -469,6 +531,7 @@ function copySelection(cut = false) {
 function insertCopies(duplicate = false) {
   const source = duplicate ? chosenLocations() : locationClipboard?.robotId === robotId(motion) ? locationClipboard.targets : [];
   if (!source?.length || source.length > remainingCapacity() || !activePath.id) return;
+  try{source.forEach(target=>validateFrameAssignment(target,motion.frames));}catch(error){toast(error.message,true);return;}
   pathEdit(duplicate ? 'Duplicate locations' : 'Paste locations', () => {
     const copies = copyLocations(source);
     activePath.targets.splice(insertionIndex(activePath.targets, [...selectedIds]), 0, ...copies);
@@ -501,12 +564,20 @@ $('location-insert-before').onclick = () => teachLocation(insertionIndex(activeP
 $('location-insert-after').onclick = () => teachLocation(insertionIndex(activePath.targets, [...selectedIds]));
 $('location-batch-form').onsubmit = event => {
   event.preventDefault();
-  const motion = $('batch-motion').value;
+  const type = $('batch-motion').value;
   const text = $('batch-speed').value.trim();
   const speed = text === '' ? null : Number(text);
-  if (!motion && speed === null) return;
-  pathEdit('Edit location motion and speed', () => {
-    activePath.targets = batchLocations(activePath.targets, [...selectedIds], { motion, speed });
+  const toolId=$('batch-tool').value, baseId=$('batch-base').value;
+  if (!type && speed === null && !toolId && !baseId) return;
+  pathEdit('Edit location properties', () => {
+    const targets=batchLocations(activePath.targets, [...selectedIds], { motion:type, speed });
+    const next=targets.map(target=>{
+      if(!selectedIds.has(target.id))return target;
+      const updated={...target,...(toolId?{toolId}:{}),...(baseId?{baseId}:{})};
+      validateFrameAssignment(updated,motion.frames);
+      return updated;
+    });
+    activePath.targets=next;
   });
 };
 $('location-offset').onclick = () => {
@@ -522,9 +593,11 @@ $('location-offset-form').onsubmit = event => {
   if (Object.values(delta).some(value => !Number.isFinite(value))) return toast('Enter finite offsets.', true);
   try {
     const targets = transformLocations(activePath.targets, selectedIds, target => {
-      const pose = poseFromMatrix(forward(target.joints, motion.toolLength).tcp);
+      const {toolId,baseId}=locationAssignment(target), model=activeModel();
+      const tool=toolArgument(motion,toolId);
+      const pose=tcpInBase(motion,model,baseId,forward(target.joints,tool).tcp);
       for (const key of placementFields) pose[key] += delta[key];
-      const solution = inverse(matrixFromPose(pose), target.joints, motion.toolLength);
+      const solution = inverse(baseWorldMatrix(motion,model,baseId).multiply(matrixFromPose(pose)), target.joints,tool);
       return solution.ok ? solution.joints : null;
     });
     $('location-offset-dialog').close();
@@ -581,7 +654,8 @@ $('apply-tcp').addEventListener('click', () => {
 $('cartesian-buttons').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const pose = poseFromMatrix(forward(motion.currentJoints, motion.toolLength).tcp);
+  const {toolId,baseId}=activeAssignment(motion);
+  const pose = tcpInBase(motion,activeModel(),baseId,forward(motion.currentJoints,toolArgument(motion,toolId)).tcp);
   pose[button.dataset.axis] += Number(button.dataset.sign) * Number($('jog-step').value);
   moveTCP(pose);
 });
@@ -592,9 +666,7 @@ $('tool-length').addEventListener('change', event => {
     toast('Enter a TCP offset between 0 and 500 mm.', true);
     return;
   }
-  motion.toolLength = value;
-  changed();
-  renderLive();
+  pathEdit('Edit default TCP',()=>{motion.toolLength=value;});
 });
 
 function togglePlayback() {
@@ -602,8 +674,9 @@ function togglePlayback() {
   if (playing) { stop(); return; }
   if (elapsed >= program.duration) elapsed = 0;
   const state = sampleProgram(program, elapsed);
-  setJoints(state.joints, false);
   activeTarget = state.targetId;
+  playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
+  setJoints(state.joints, false);
   playing = true;
   renderTransport();
 }
@@ -623,6 +696,7 @@ $('timeline').addEventListener('input', event => {
   if (program) {
     const state = sampleProgram(program, elapsed);
     activeTarget = state.targetId;
+    playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
     setJoints(state.joints);
   }
   renderTransport();
@@ -637,7 +711,7 @@ $('project-name').addEventListener('change', event => {
 $('export-krl').addEventListener('click', () => {
   if (programError || !activePath.targets.length) return;
   if (exportError) return;
-  const file = exportKRL(motionProject(false), { pathName: activePath.name });
+  const file = exportKRL(motionProject(), { pathName: activePath.name });
   download(file.filename, file.source, 'text/plain');
   toast('Draft KRL exported.');
 });
@@ -716,12 +790,13 @@ function animate(now) {
     const delta = Math.min((now - lastFrame) / 1000, 0.1);
     elapsed = Math.min(program.duration, elapsed + delta * Number($('playback-rate').value));
     const state = sampleProgram(program, elapsed);
+    playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
     setJoints(state.joints, false);
     if (state.targetId !== activeTarget) {
       activeTarget = state.targetId;
       for (const row of $('targets-body').children) row.classList.toggle('current', row.dataset.id === activeTarget);
     }
-    if (elapsed >= program.duration) { playing = false; persist(); }
+    if (elapsed >= program.duration) { playing = false; playbackFrameTarget=null; renderLive(); persist(); }
     renderTransport();
   }
   lastFrame = now;
@@ -843,7 +918,7 @@ function selectRobot(robot, link, pathId) {
   resetLocationSelection();
   const oldRobot = motion;
   const oldPath = activePath;
-  if (motion !== robot) stop();
+  stop();
   motion = robot;
   const id = robotId(robot);
   activePath = robot.paths.find(path => path.id === (pathId ?? activePaths.get(id))) ?? robot.paths[0] ?? emptyPath;
@@ -1020,7 +1095,7 @@ async function applyMechanism(model) {
  }
  const oldMechanismId=project.mechanismId;
  dropPickReference('robot', oldMechanismId);
- project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();
+ project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();delete project.frames;
  motion=project;
  motion.currentJoints = [...model.home];
  activePaths.delete(oldMechanismId);
@@ -1396,7 +1471,7 @@ $('asset-apply').onclick=()=>{
  if(pose.some(n=>!Number.isFinite(n)||Math.abs(n)>1e8)){toast('Enter finite placement coordinates.',true);return;}
  if(project.robot?.assetId===asset.id&&(asset.units!==$('asset-units').value||asset.upAxis!==$('asset-up').value)){toast('Set units and up axis before applying kinematics. Reload or remove the mechanism binding to change them.',true);return;}
  asset.name=$('asset-name').value.trim().slice(0,256)||asset.name;asset.units=$('asset-units').value;asset.upAxis=$('asset-up').value;asset.position=pose.slice(0,3);asset.rotation=pose.slice(3);
- if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,project.toolLength,motion===project);compile();renderLive();}
+ if(project.robot?.assetId===asset.id){project.robot.baseMatrix=viewport.placement(asset).toArray();viewport.update(project.currentJoints,toolArgument(project,activeAssignment(project).toolId),motion===project);compile();renderLive();}
  viewport?.placeAsset(asset.id);renderObjects();renderPickReference();persist();
 };
 $('asset-remove').onclick=async()=>{
@@ -1425,6 +1500,71 @@ function fitRobotCenter() {
   if (panel.style.left) panel.style.left = `${Math.max(0, Math.min(bounds.left, innerWidth - bounds.width))}px`;
 }
 new ResizeObserver(fitRobotCenter).observe($('viewport'));
+
+function setActiveFrames(assignment) {
+  if(!activePath.id)return;
+  const current=activeAssignment(motion);
+  const {toolId=current.toolId,baseId=current.baseId}=assignment;
+  if(toolId===current.toolId&&baseId===current.baseId)return;
+  pathEdit('Change active tool/base',()=>{
+    motion.frames=validateFrameConfig({...frameSettings(motion),activeToolId:toolId,activeBaseId:baseId});
+  });
+}
+
+$('active-tool').onchange=event=>setActiveFrames({toolId:event.target.value});
+$('active-base').onchange=event=>setActiveFrames({baseId:event.target.value});
+$('show-frames').onchange=renderLive;
+
+function renderFrameEditor(id='') {
+  const kind=$('frame-kind').value;
+  const records=frameSettings(motion)[kind==='tool'?'tools':'bases'];
+  const select=$('frame-record');
+  select.replaceChildren(new Option('New '+kind+' frame',''),...records.map(frame=>new Option(frame.name,frame.id)));
+  const record=records.find(frame=>frame.id===id);
+  select.value=record?.id??'';
+  $('frame-name').value=record?.name??'';
+  placementFields.forEach((key,index)=>{$('frame-'+key).value=record?.pose[index]??0;});
+  $('frame-owner-note').textContent=kind==='tool'?'XYZ/ABC relative to the robot flange.':'XYZ/ABC relative to this robot’s root frame (moves with robot placement).';
+  $('frame-delete').disabled=!record;
+  $('frame-error').hidden=true;
+}
+function frameError(error) {
+  $('frame-error').textContent=error.message;
+  $('frame-error').hidden=false;
+}
+function openFrameManager() {
+  if(!JOINTS.length)return;
+  stop();
+  $('frame-manager-robot').textContent=robotName();
+  renderFrameEditor();
+  $('frame-manager').showModal();
+}
+$('open-frame-manager').onclick=$('center-frame-manager').onclick=openFrameManager;
+$('frame-kind').onchange=()=>renderFrameEditor();
+$('frame-record').onchange=event=>renderFrameEditor(event.target.value);
+$('frame-close').onclick=()=>$('frame-manager').close();
+$('frame-form').onsubmit=event=>{
+  event.preventDefault();
+  const kind=$('frame-kind').value,id=$('frame-record').value||crypto.randomUUID();
+  const values=placementFields.map(key=>$('frame-'+key).value);
+  if(values.some(value=>!value.trim()))return frameError(Error('Enter all six frame coordinates.'));
+  try{
+    const next=upsertFrame(motion,kind,{id,name:$('frame-name').value,pose:values.map(Number)});
+    pathEdit('Save '+kind+' frame',()=>{motion.frames=next;});
+    renderFrameEditor(id);
+    toast('Frame saved to the robot. Save the Study to commit it.');
+  }catch(error){frameError(error);}
+};
+$('frame-delete').onclick=()=>{
+  const kind=$('frame-kind').value,id=$('frame-record').value;
+  if(!id)return;
+  try{
+    const next=deleteFrame(motion,kind,id);
+    if(!window.confirm('Delete this unused '+kind+' frame?'))return;
+    pathEdit('Delete '+kind+' frame',()=>{motion.frames=next;});
+    renderFrameEditor();
+  }catch(error){frameError(error);}
+};
 
 $('open-robot-center').onclick = openRobotCenter;
 $('close-robot-center').onclick = () => { $('robot-center').hidden = true; };

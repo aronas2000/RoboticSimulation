@@ -1,5 +1,6 @@
 import { definition } from './models.js';
 import { forward, inverse, interpolatePose, poseDistance } from './robot.js';
+import { locationAssignment, toolArgument } from './frames.js';
 
 export function compileProgram(project) {
   const model=definition(project);
@@ -7,8 +8,9 @@ export function compileProgram(project) {
   let time = 0;
   const segments = [];
   for (const target of project.targets) {
-    const a = forward(previous, project.toolLength, model).tcp;
-    const b = forward(target.joints, project.toolLength, model).tcp;
+    const tool=toolArgument(project,locationAssignment(target).toolId);
+    const a = forward(previous, tool, model).tcp;
+    const b = forward(target.joints, tool, model).tcp;
     let samples;
     let duration;
     if (target.motion === 'PTP') {
@@ -21,7 +23,7 @@ export function compileProgram(project) {
       samples = [[...previous]];
       let seed = [...previous];
       for (let i = 1; i <= count; i++) {
-        const solution = inverse(interpolatePose(a, b, i / count), seed, project.toolLength, model);
+        const solution = inverse(interpolatePose(a, b, i / count), seed, tool, model);
         if (!solution.ok || solution.joints.some((q, j) => Math.abs(q - seed[j]) > 25)) {
           throw new Error(`“${target.name}”: LIN path cannot be solved continuously. Use PTP or add an intermediate target.`);
         }
@@ -34,7 +36,7 @@ export function compileProgram(project) {
         duration = Math.max(duration, 1.5 * jointDelta * count / Math.min(...model.joints.map(j=>j.velocity)));
       }
     }
-    segments.push({ targetId: target.id, start: time, duration, samples, motion: target.motion });
+    segments.push({ targetId: target.id, start: time, duration, samples, motion: target.motion, tool });
     previous = [...samples.at(-1)];
     time += duration;
   }
@@ -56,6 +58,6 @@ export function traceProgram(program, toolLength) {
   return program.segments.map(segment => {
     const count = Math.max(12, Math.min(100, Math.ceil(segment.duration * 12)));
     return Array.from({ length: count + 1 }, (_, i) =>
-      forward(sampleProgram({ ...program, segments: [segment] }, segment.start + segment.duration * i / count).joints, toolLength, program.model).position);
+      forward(sampleProgram({ ...program, segments: [segment] }, segment.start + segment.duration * i / count).joints, segment.tool ?? toolLength, program.model).position);
   });
 }
