@@ -193,3 +193,24 @@
 .verification-issues li{margin:2px 0}
 .verification-issues small{display:inline!important}
 #verification-status{white-space:nowrap}
+
+
+/* Collision-set controls and independent collision status. */
+.collision-tag{font-size:11px;white-space:nowrap;font-weight:600;color:var(--muted)}
+[data-collision="clear"]{color:#52c78a}
+[data-collision="clearance"]{color:#f6c453}
+[data-collision="overlap"]{color:#ff727c}
+[data-collision="incomplete"]{color:#a2acb9}
+#collision-summary,#collision-pose-status,.collision-verification-link{padding:6px 8px;margin:0;border-bottom:1px solid var(--border);font-size:11px}
+#collision-summary{font-weight:600}
+#collision-status{white-space:nowrap}
+#collision-manager{max-width:850px;width:90vw}
+#collision-form .collision-field{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center;margin:8px 0}
+#collision-form select,#collision-form input:not([type="checkbox"]){min-width:0;width:100%;background:var(--graphite);color:inherit;border:1px solid var(--border);padding:5px}
+.collision-options{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
+.collision-options label:last-child{display:flex;align-items:center;gap:5px}
+#collision-clearance{width:85px!important}
+.collision-groups{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.collision-groups label{min-width:0;display:flex;flex-direction:column;gap:4px}
+.collision-groups select{font-size:12px;min-height:180px}
+.collision-table td small{white-space:normal}

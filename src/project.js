@@ -3,6 +3,7 @@ import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
 import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 import { validatePickReference } from './picking.js';
 import { validateFrameConfig, validateFrameAssignment } from './frames.js';
+import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -142,6 +143,10 @@ export function validateProject(input, resolveResource = robotResource) {
     result.units='mm';result.worldFrameId=input.worldFrameId;result.mechanismId=empty?null:input.mechanismId;
     if (input.version >= 4) result.libraryRobots = validateLibraryRobots(input.libraryRobots, result.mechanismId, resolveResource, hasPaths);
   }
+  if(input.collisionSets!==undefined){
+    if(!hasPaths)throw Error('Collision sets require Study version 5.');
+    result.collisionSets=validateCollisionSets(input.collisionSets,result,robot=>resolveResource(robot.resourceId,robot.resourceVersion).model);
+  }
   if (input.pickReference != null) {
     if (!hasPaths) throw new Error('Pick references require Study version 5.');
     result.pickReference = validatePickReference(input.pickReference, result, resolveResource);
@@ -196,7 +201,8 @@ export function duplicateStudy(input,name,resolveResource) {
  const project=upgradeProject(structuredClone(input),resolveResource);
  project.name=name.trim();project.worldFrameId=crypto.randomUUID();
  const oldMechanismId = project.mechanismId;
- if (oldMechanismId) project.mechanismId = crypto.randomUUID();
+ const robotIds=new Map();
+ if (oldMechanismId) {project.mechanismId = crypto.randomUUID();robotIds.set(oldMechanismId,project.mechanismId);}
  const assets=new Map(project.geometry.map(a=>[a.id,crypto.randomUUID()]));
  project.geometry.forEach(a=>{a.id=assets.get(a.id);});
  if(project.robot?.assetId)project.robot.assetId=assets.get(project.robot.assetId);
@@ -206,7 +212,7 @@ export function duplicateStudy(input,name,resolveResource) {
  for (const robot of [project, ...(project.libraryRobots ?? [])]) {
   if (robot !== project) {
    const originalId = robot.id;
-   robot.id = crypto.randomUUID();
+   robot.id = crypto.randomUUID();robotIds.set(originalId,robot.id);
    if (anchor?.kind === 'robot' && anchor.id === originalId) anchor.id = robot.id;
   }
   for (const path of robot.paths ?? [robot]) {
@@ -214,5 +220,6 @@ export function duplicateStudy(input,name,resolveResource) {
    path.targets.forEach(target => { target.id = crypto.randomUUID(); });
   }
  }
+ if(project.collisionSets)project.collisionSets=remapCollisionSets(project.collisionSets,robotIds,assets);
  return validateProject(project,resolveResource);
 }

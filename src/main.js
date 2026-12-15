@@ -13,6 +13,9 @@ import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './li
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
 import { verificationFingerprint } from './path-verification.js';
+import { captureCollisionScene } from './collision-scene.js';
+import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
+import { prepareCollisionScene, evaluateCollisionPose } from './collision.js';
 import { exportKRL } from './krl.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
@@ -71,6 +74,7 @@ let toastTimer;
 let viewportAttempted=false;
 const verificationCache=new Map();
 let verificationJob=null,verificationFailure=null;
+let collisionJob=null,collisionResult=null,collisionMessage='',collisionLive=null,collisionLastCheck=0,collisionWitness=null;
 
 function toast(message, error = false) {
   $('toast').textContent = message;
@@ -81,6 +85,7 @@ function toast(message, error = false) {
 }
 
 function persist() {
+  invalidateCollisionContext();
   studies?.markDirty();
 }
 
@@ -147,6 +152,13 @@ function renderLive() {
 }
 
 function setJoints(joints, save = true) {
+  // Inspection highlights describe the exact sampled pose, not later jog positions.
+  if(collisionWitness&&!$('collision-live').checked&&joints.some((q,i)=>q!==motion.currentJoints[i])){
+    collisionWitness=null;
+    viewport?.showCollisionWitness(null,null);
+    $('collision-pose-status').textContent='Pose changed. Check current pose again.';
+    $('collision-pose-status').dataset.collision='unchecked';
+  }
   motion.currentJoints = [...joints];
   renderLive();
   solverStatus();
@@ -171,7 +183,12 @@ function stop() {
 
 function redrawPath() {
   const result=activeVerification();
-  const states=result&&$('verification-colors').checked?new Map(result.locations.map(row=>[row.id,row.status])):null;
+  const states=result&&$('verification-colors').checked?new Map(result.locations.map(row=>[row.id,row.status])):new Map();
+  if(collisionResult&&$('collision-colors').checked&&collisionResult.fingerprint===collisionFingerprint()){
+    const map={overlap:'error',clearance:'warning',incomplete:'incomplete',clear:'pass'};
+    const rank={pass:0,incomplete:1,warning:2,error:3};
+    for(const row of collisionResult.result.rows){const status=map[row.status];if(row.id&&status&&(!states.has(row.id)||rank[status]>rank[states.get(row.id)]))states.set(row.id,status);}
+  }
   viewport?.setPath(traces, activePath.targets, motion.toolLength, selectedIds, activeModel(), locationOwner(), motion,states);
 }
 
@@ -245,6 +262,7 @@ function renderVerificationPanel(){
       result.analysisSamples.toLocaleString()+' segment samples'
     ].join(' · ');
   $('verification-summary').dataset.state=verificationFailure?'error':result?.status??'unchecked';
+  $('verification-collision-summary').textContent=collisionSummary();
   $('verification-results').hidden=busy||!result;
   $('verification-filter').disabled=busy||!result;
   $('clear-verification').disabled=!busy&&!key||(!busy&&!verificationCache.has(key)&&!verificationFailure);
@@ -269,7 +287,7 @@ function refreshVerificationUI(){
 }
 function showVerification(){
   if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
-  switchTab(['targets-tab','code-tab','verification-tab'],['targets-panel','code-panel','verification-panel'],2);
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab'],['targets-panel','code-panel','verification-panel','collision-panel'],2);
   renderVerificationPanel();
 }
 function runVerification(){
@@ -277,6 +295,7 @@ function runVerification(){
   if(!context||!context.input.targets.length||verificationJob)return;
   stop();verificationFailure=null;verificationCache.delete(context.key);
   showVerification();
+  if(enabledCollisionSets().length&&!collisionJob)runCollisionPath(false);
   const job={key:context.key,fingerprint:context.fingerprint,worker:null};
   verificationJob=job;
   const complete=(result,error)=>{
@@ -414,6 +433,7 @@ function renderRows() {
   $('empty-targets').hidden = activePath.targets.length !== 0;
   const result=activeVerification();
   const statuses=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
+  const collisionStates=new Map(collisionResult?.result.rows.map(row=>[row.id,row.status])??[]);
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = targetPose(target);
     const names=frameNames(locationAssignment(target));
@@ -425,6 +445,7 @@ function renderRows() {
       <td class="target-frame" title="${escape(names.tool)}">${escape(names.tool)}</td><td class="target-frame" title="${escape(names.base)}">${escape(names.base)}</td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td class="target-verification">${verificationBadge(statuses.get(target.id))}</td>
+      <td class="target-verification">${collisionBadge(collisionStates.get(target.id))}</td>
       <td><button type="button" class="target-go" aria-label="Go to ${escape(target.name)}" title="Go to Location">Go ${icon('arrow')}</button></td></tr>`;
   }).join('');
   renderLocationProperties();
@@ -434,6 +455,7 @@ function renderRows() {
 function compile() {
   stop();
   checkVerificationContext();
+  invalidateCollisionContext();
   elapsed = 0;
   activeTarget = null;
   try {
@@ -459,6 +481,7 @@ function compile() {
   renderOperations();
   redrawPath();
   renderVerificationPanel();
+  renderCollisionPanel();
 }
 
 function renderKrlPreview(){
@@ -539,6 +562,7 @@ function updateSelectionCommands() {
   $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || verificationBlocksExport() || Boolean(verificationJob) || !activePath.targets.length;
   $('export-krl').title=verificationBlocksExport()?'Resolve verification errors and incomplete checks before exporting.':'Export draft KRL (controller verification required)';
   $('verify-path').disabled=$('run-verification').disabled=!activePath.id||!activePath.targets.length||Boolean(verificationJob);
+  updateCollisionCommands();
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
 }
@@ -574,8 +598,8 @@ $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEven
 
 $('joints-tab').addEventListener('click', () => switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 0));
 $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
-$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 0));
-$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 1));
+$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 0));
+$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
@@ -954,6 +978,7 @@ function animate(now) {
   }
   lastFrame = now;
   if (!$('workspace').hidden) {
+    if($('collision-live').checked&&now-collisionLastCheck>=200){collisionLastCheck=now;checkLiveCollision();}
     viewport?.render();
     if (project.pickReference) renderReferenceCoordinates();
   }
@@ -1225,6 +1250,7 @@ async function replaceStudy(candidate) {
  stop();for(const id of viewport?.assets.keys()??[])viewport.removeAsset(id);
  for (const id of viewport?.libraryRobots.keys() ?? []) viewport.removeLibraryRobot(id);
  cancelVerification();verificationCache.clear();verificationFailure=null;
+ resetCollisionState();
  project=candidate;motion=project;activePaths.clear();browsedOperation=null;selection=null;
  activePath=project.paths[0]??emptyPath;resetLocationSelection();resetPathHistory();
  expandedFiles.clear();expandedNodes.clear();expandedRobots.clear();$('object-filter').value='';
@@ -1244,6 +1270,8 @@ async function replaceStudy(candidate) {
  viewport?.resize();setView('iso');
 }
 async function applyMechanism(model) {
+ const reference=collisionSetReference(project,'robot',project.mechanismId)||collisionSetReference(project,'asset',model.assetId);
+ if(reference)throw Error('Remove the reference in collision set “'+reference.name+'” before replacing or binding the mechanism.');
  stop();
  if(project.robot?.assetId)viewport?.resetAssetPose(project.robot.assetId);
  if(model.assetId){
@@ -1401,7 +1429,7 @@ $('operations-tree').oncontextmenu = event => {
 };
 
 function showPaths() {
-  switchTab(['targets-tab', 'code-tab', 'verification-tab'], ['targets-panel', 'code-panel', 'verification-panel'], 0);
+  switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 0);
 }
 
 $('path-select').onchange = event => {
@@ -1602,6 +1630,8 @@ $('library-robot-form').onsubmit=event=>{
  renderLive();
 };
 $('remove-library-robot').onclick=()=>{
+ const reference=collisionSetReference(project,'robot',robotId(motion));
+ if(reference){toast('Robot is referenced by collision set “'+reference.name+'”. Remove the reference first.',true);return;}
  if (motion === project || !window.confirm(`Remove “${motion.name}” and its motion targets from this Study?`)) return;
  stop();
  dropPickReference('robot', motion.id);
@@ -1634,10 +1664,258 @@ $('asset-apply').onclick=()=>{
 $('asset-remove').onclick=async()=>{
  const id=selection?.kind==='asset'&&selection.id;if(!id)return;
  if(project.robot?.assetId===id){toast('Load another robot before removing the active mechanism geometry.',true);return;}
+ const reference=collisionSetReference(project,'asset',id);if(reference){toast('Equipment is referenced by collision set “'+reference.name+'”. Remove the reference first.',true);return;}
  dropPickReference('asset', id);
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);clearSelection();persist();
 };
 bindRibbonTabs();
+
+function enabledCollisionSets(){return (project.collisionSets??[]).filter(set=>set.enabled);}
+const collisionLabels={clear:'Bounds clear',clearance:'Clearance warning',overlap:'Potential collision',incomplete:'Incomplete',unchecked:'Not checked'};
+function collisionBadge(status){return '<span class="collision-tag" data-collision="'+(collisionLabels[status]?status:'unchecked')+'">'+(collisionLabels[status]??'Not checked')+'</span>';}
+function collisionFingerprint(){
+  return JSON.stringify([
+    verificationKey(),verificationFingerprint(verificationInput()),
+    project.collisionSets??[],
+    studyRobots().map(robot=>[robotId(robot),robot.name,modelFor(robot),robot===motion?null:robot.currentJoints]),
+    project.geometry.map(asset=>[asset.id,asset.name,asset.assetRef,asset.units,asset.upAxis,asset.position,asset.rotation])
+  ]);
+}
+function captureCollision(){
+  return captureCollisionScene(viewport,project,robotId(motion),new Map(studyRobots().map(robot=>[robotId(robot),modelFor(robot)])));
+}
+function cancelCollisionJob(){const job=collisionJob;collisionJob=null;job?.worker?.terminate();}
+function resetCollisionState(){
+  cancelCollisionJob();collisionResult=null;collisionLive=null;collisionWitness=null;collisionMessage='';
+  $('collision-live').checked=false;
+  $('collision-pose-status').textContent='Live sampled checks off.';
+  $('collision-pose-status').dataset.collision='unchecked';
+  viewport?.showCollisionWitness(null,null);
+}
+function invalidateCollisionContext(){
+  if(!collisionJob&&!collisionResult&&!collisionLive&&!collisionWitness)return;
+  const fingerprint=collisionFingerprint();
+  let changed=false;
+  if(collisionJob&&collisionJob.fingerprint!==fingerprint){cancelCollisionJob();changed=true;}
+  if(collisionResult&&collisionResult.fingerprint!==fingerprint){collisionResult=null;changed=true;}
+  if(collisionLive&&collisionLive.fingerprint!==fingerprint){collisionLive=null;changed=true;}
+  if(collisionWitness&&collisionWitness.fingerprint!==fingerprint){collisionWitness=null;changed=true;}
+  if(changed){
+    collisionMessage='Cell or path inputs changed. Recheck collisions.';
+    $('collision-pose-status').textContent='Cell or path changed. Check current pose again.';
+    $('collision-pose-status').dataset.collision='unchecked';
+    viewport?.showCollisionWitness(null,null);
+    renderCollisionPanel();
+    $('verification-collision-summary').textContent=collisionSummary();
+    renderRows();redrawPath();
+  }
+}
+function collisionSummary(){
+  if(collisionJob)return 'Collision check running…';
+  if(!enabledCollisionSets().length)return 'Collision checks not configured or enabled.';
+  if(!collisionResult)return collisionMessage||'Collision sets enabled · Path not checked.';
+  const r=collisionResult.result;
+  return 'Collision: '+collisionLabels[r.status]+' · '+r.samples+' sampled poses'+(r.complete?'':' · coverage incomplete');
+}
+function updateCollisionCommands(){
+  const hasSets=enabledCollisionSets().length>0;
+  $('run-collision-path').disabled=$('check-collision-path').disabled=!hasSets||!activePath.targets.length||!program?.segments.length||Boolean(collisionJob)||!viewport;
+  $('check-collision-pose').disabled=!hasSets||!viewport;
+  $('collision-live').disabled=!hasSets||!viewport||!JOINTS.length;
+  $('clear-collision-results').disabled=!collisionJob&&!collisionResult&&!collisionWitness&&!collisionMessage;
+}
+function renderCollisionPanel(){
+  $('collision-owner').textContent=activePath.id?robotName()+' · '+activePath.name:'No active robot path';
+  $('collision-summary').textContent=collisionSummary();
+  $('collision-summary').dataset.collision=collisionResult?.result.status??'unchecked';
+  $('collision-status').textContent=collisionJob?'Collision: checking':collisionResult?'Collision: '+collisionLabels[collisionResult.result.status]:enabledCollisionSets().length?'Collision: not checked':'Collision: no sets';
+  $('collision-status').dataset.collision=collisionResult?.result.status??'unchecked';
+  $('collision-set-count').textContent=enabledCollisionSets().length+' enabled / '+(project.collisionSets??[]).length+' sets';
+  $('collision-results').hidden=!collisionResult;
+  $('collision-details').replaceChildren();
+  updateCollisionCommands();
+  if(!collisionResult)return;
+  const {result,scene}=collisionResult;
+  const show=$('collision-filter').value;
+  const rows=result.rows.flatMap((row,index)=>row.sets.map(set=>({row,index,set}))).filter(({set})=>show==='all'||(show==='issues'?set.status!=='clear'||!set.complete:set.status===show));
+  $('collision-details').innerHTML=rows.map(({row,index,set})=>{
+    const target=activePath.targets.find(t=>t.id===row.id);
+    const label=row.id?(target?.name??row.label):'Program start';
+    const witness=set.witness,closest=witness?.closest;
+    const pair=closest?scene.bodies[closest.a]?.label+' ↔ '+scene.bodies[closest.b]?.label:'No eligible geometry';
+    return '<tr><td>'+escape(label)+'</td><td>'+escape(set.name)+'</td><td>'+collisionBadge(set.status)+(!set.complete?' <small>Partial coverage</small>':'')+'</td>'+
+      '<td>'+(set.minClearanceMm===null?'—':set.minClearanceMm.toFixed(2)+' mm')+'<small>'+escape(pair)+'</small>'+
+      (set.issues.length?'<small>'+escape(set.issues.join(' '))+'</small>':'')+'</td><td>'+
+      (witness&&closest?'<button type="button" class="button" data-collision-row="'+index+'" data-collision-set="'+escape(set.id)+'">Inspect '+Math.round(witness.fraction*100)+'%</button>':'')+'</td></tr>';
+  }).join('')||'<tr><td colspan="5" class="empty-hint">No matching collision findings.</td></tr>';
+}
+function showCollisionPanel(){
+  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab'],['targets-panel','code-panel','verification-panel','collision-panel'],3);
+  renderCollisionPanel();
+}
+function refreshCollisionUI(){
+  renderCollisionPanel();renderRows();redrawPath();
+  $('verification-collision-summary').textContent=collisionSummary();
+}
+function runCollisionPath(reveal=true){
+  if(reveal)showCollisionPanel();
+  if(collisionJob||!enabledCollisionSets().length)return;
+  if(!program?.segments.length){collisionMessage='Cannot check path: compile a valid nonempty motion first.';refreshCollisionUI();return;}
+  stop();
+  try{
+    const scene=captureCollision(),fingerprint=collisionFingerprint(),sets=structuredClone(enabledCollisionSets());
+    collisionResult=null;collisionWitness=null;collisionMessage='';
+    viewport?.showCollisionWitness(null,null);
+    const job={fingerprint,worker:null};
+    collisionJob=job;
+    const complete=(result,error)=>{
+      if(collisionJob!==job)return;
+      cancelCollisionJob();
+      if(fingerprint!==collisionFingerprint()){collisionMessage='Cell or path inputs changed. Recheck collisions.';refreshCollisionUI();return;}
+      if(error)collisionMessage='Collision check failed: '+error;
+      else collisionResult={result,scene,fingerprint};
+      refreshCollisionUI();
+    };
+    job.worker=new Worker(new URL('./collision-worker.js',import.meta.url),{type:'module'});
+    job.worker.onmessage=event=>complete(event.data.result,event.data.error);
+    job.worker.onerror=event=>{event.preventDefault();complete(null,event.message||'Collision worker unavailable.');};
+    job.worker.onmessageerror=()=>complete(null,'Could not read collision results.');
+    job.worker.postMessage({scene,sets,program});
+    refreshCollisionUI();
+  }catch(error){cancelCollisionJob();collisionMessage='Collision check failed: '+error.message;refreshCollisionUI();}
+}
+function currentCollisionCheck(show=true){
+  if(!enabledCollisionSets().length)return;
+  try{
+    const fingerprint=collisionFingerprint();
+    if(!collisionLive||collisionLive.fingerprint!==fingerprint){
+      const scene=captureCollision();
+      collisionLive={fingerprint,scene,prepared:prepareCollisionScene(scene,enabledCollisionSets(),{maxPairs:2000})};
+    }
+    const q=motion.currentJoints;
+    const result=evaluateCollisionPose(collisionLive.prepared,q);
+    const witnesses=result.sets.flatMap(set=>set.witnesses);
+    $('collision-pose-status').textContent='Current pose: '+collisionLabels[result.status]+(result.complete?'':' · incomplete coverage')+
+      ' · '+result.sets.map(set=>set.name+': '+collisionLabels[set.status]+(set.minClearanceMm===null?'':' ('+set.minClearanceMm.toFixed(2)+' mm bound)')).join(' · ');
+    $('collision-pose-status').dataset.collision=result.status;
+    if($('collision-live').checked){
+      $('collision-status').textContent='Live collision: '+collisionLabels[result.status]+(result.complete?'':' · incomplete');
+      $('collision-status').dataset.collision=result.status;
+    }
+    if(show){
+      collisionWitness={fingerprint};
+      viewport?.showCollisionWitness(collisionLive.scene,q,witnesses);
+    }
+  }catch(error){$('collision-pose-status').textContent='Current pose check unavailable: '+error.message;$('collision-pose-status').dataset.collision='incomplete';$('collision-status').textContent='Collision: incomplete';$('collision-status').dataset.collision='incomplete';viewport?.showCollisionWitness(null,null);}
+}
+function checkLiveCollision(){if(!enabledCollisionSets().length){$('collision-live').checked=false;return;}currentCollisionCheck();}
+$('collision-tab').onclick=showCollisionPanel;
+$('run-collision-path').onclick=$('check-collision-path').onclick=()=>runCollisionPath();
+$('check-collision-pose').onclick=()=>{stop();showCollisionPanel();currentCollisionCheck();};
+$('collision-live').onchange=()=>{
+  if($('collision-live').checked)currentCollisionCheck();
+  else{collisionLive=null;collisionWitness=null;viewport?.showCollisionWitness(null,null);$('collision-pose-status').textContent='Live sampled checks off.';$('collision-pose-status').dataset.collision='unchecked';renderCollisionPanel();}
+};
+$('collision-colors').onchange=redrawPath;
+$('collision-filter').onchange=renderCollisionPanel;
+$('clear-collision-results').onclick=()=>{
+  cancelCollisionJob();collisionResult=null;collisionWitness=null;collisionMessage='';viewport?.showCollisionWitness(null,null);$('collision-pose-status').textContent='Current pose not checked.';$('collision-pose-status').dataset.collision='unchecked';refreshCollisionUI();
+};
+$('open-collision-results').onclick=showCollisionPanel;
+$('collision-details').onclick=event=>{
+  const button=event.target.closest('[data-collision-row]');
+  if(!button||!collisionResult||collisionResult.fingerprint!==collisionFingerprint())return;
+  const row=collisionResult.result.rows[Number(button.dataset.collisionRow)];
+  const set=row?.sets.find(set=>set.id===button.dataset.collisionSet),witness=set?.witness;
+  if(!witness?.closest)return;
+  stop();$('collision-live').checked=false;
+  if(row.id)selectTarget(row.id,false);
+  setJoints(witness.joints);
+  collisionWitness={fingerprint:collisionResult.fingerprint};
+  viewport?.showCollisionWitness(collisionResult.scene,witness.joints,[witness.closest]);
+  $('collision-pose-status').textContent='Inspection pose · '+set.name+' · '+Math.round(witness.fraction*100)+'% of inbound move. Bounds highlighted; no physical motion commanded.';
+  $('collision-pose-status').dataset.collision=set.status;
+};
+
+function collisionMemberOptions(){
+  const options=[];
+  for(const robot of studyRobots()){
+    const id=robotId(robot),model=modelFor(robot),name=robot===project?model.name:robot.name;
+    options.push({selector:{kind:'robot',id},label:name+' (all links)'});
+    for(let link=0;link<=model.joints.length;link++)options.push({selector:{kind:'robot',id,link},label:'  '+name+' / '+(link===0?'Base':model.joints[link-1].name)});
+  }
+  let count=0;
+  for(const asset of project.geometry){
+    if(project.robot?.assetId===asset.id)continue;
+    options.push({selector:{kind:'asset',id:asset.id},label:asset.name+' (entire object)'});
+    for(const node of viewport?.assets.get(asset.id)?.nodes??[]){
+      if(count>=1200)break;
+      if(node.path==='0'||(!node.mesh&&!node.children))continue;
+      options.push({selector:{kind:'asset',id:asset.id,path:node.path},label:'  '+asset.name+' / '+node.name+' ['+node.path+']'});
+      count++;
+    }
+  }
+  return options;
+}
+const optionValue=selector=>JSON.stringify(selector);
+function collisionEditorError(message){$('collision-editor-error').textContent=message;$('collision-editor-error').hidden=false;}
+function renderCollisionEditor(id=''){
+  const set=project.collisionSets?.find(item=>item.id===id);
+  $('collision-record').replaceChildren(new Option('New collision set',''),...(project.collisionSets??[]).map(item=>new Option(item.name,item.id)));
+  $('collision-record').value=set?.id??'';
+  $('collision-name').value=set?.name??'';
+  $('collision-clearance').value=set?.clearanceMm??25;
+  $('collision-enabled').checked=set?.enabled??true;
+  $('collision-adjacent').checked=set?.ignoreAdjacent??true;
+  const options=collisionMemberOptions();
+  for(const [key,group] of [['a',set?.groupA??[]],['b',set?.groupB??[]]]){
+    const values=new Set(group.map(selectorKey));
+    const select=$('collision-group-'+key);
+    const available=new Set(options.map(option=>selectorKey(option.selector)));
+    select.replaceChildren(...options.map(option=>new Option(option.label,optionValue(option.selector),false,values.has(selectorKey(option.selector)))),
+      ...group.filter(selector=>!available.has(selectorKey(selector))).map(selector=>new Option('Unavailable component: '+selector.id,optionValue(selector),false,true)));
+  }
+  $('collision-delete').disabled=!set;
+  $('collision-editor-error').hidden=true;
+}
+function openCollisionManager(){stop();renderCollisionEditor();$('collision-manager').showModal();}
+$('open-collision-manager').onclick=$('edit-collision-sets').onclick=openCollisionManager;
+$('collision-record').onchange=event=>renderCollisionEditor(event.target.value);
+$('collision-close').onclick=()=>$('collision-manager').close();
+function presetCollision(mode){
+  if(!robotId(motion))return collisionEditorError('Activate a robot first.');
+  const id=robotId(motion);
+  const a=[{kind:'robot',id}],b=mode==='self'?a:[...studyRobots().filter(robot=>robotId(robot)!==id).map(robot=>({kind:'robot',id:robotId(robot)})),...project.geometry.filter(asset=>asset.id!==project.robot?.assetId).map(asset=>({kind:'asset',id:asset.id}))];
+  if(!b.length)return collisionEditorError('No other equipment or robot is available.');
+  if(b.length>64)return collisionEditorError('Select at most 64 members per group.');
+  for(const [key,group] of [['a',a],['b',b]]){
+    const values=new Set(group.map(selectorKey));
+    for(const option of $('collision-group-'+key).options)option.selected=values.has(selectorKey(JSON.parse(option.value)));
+  }
+  $('collision-name').value=mode==='self'?robotName()+' self-check':robotName()+' vs cell';
+  $('collision-adjacent').checked=true;
+}
+$('collision-preset-self').onclick=()=>presetCollision('self');
+$('collision-preset-cell').onclick=()=>presetCollision('cell');
+$('collision-form').onsubmit=event=>{
+  event.preventDefault();
+  const id=$('collision-record').value||crypto.randomUUID();
+  const group=key=>[...$('collision-group-'+key).selectedOptions].map(option=>JSON.parse(option.value));
+  const set={id,name:$('collision-name').value,enabled:$('collision-enabled').checked,ignoreAdjacent:$('collision-adjacent').checked,clearanceMm:Number($('collision-clearance').value),groupA:group('a'),groupB:group('b')};
+  try{
+    const values=(project.collisionSets??[]).filter(item=>item.id!==id);
+    values.push(set);
+    project.collisionSets=validateCollisionSets(values,project,modelFor);
+    persist();renderCollisionEditor(id);refreshCollisionUI();toast('Collision set saved. Save the Study to commit it.');
+  }catch(error){collisionEditorError(error.message);}
+};
+$('collision-delete').onclick=()=>{
+  const id=$('collision-record').value;
+  if(!id||!window.confirm('Delete this collision set?'))return;
+  project.collisionSets=project.collisionSets.filter(set=>set.id!==id);
+  persist();renderCollisionEditor();refreshCollisionUI();
+};
 
 function openRobotCenter() {
   if (!JOINTS.length) return;
@@ -1747,7 +2025,7 @@ trackDrag(robotPanel.firstElementChild, () => robotPanel.getBoundingClientRect()
 
 studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toast,onView:view=>{
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
- if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;}
+ if(welcome){$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
