@@ -13,7 +13,7 @@ import { forward } from '../src/robot.js';
 class D1 {
  constructor(){
   this.sqlite=new DatabaseSync(':memory:');this.sqlite.exec('PRAGMA foreign_keys=ON');
-  for(const file of ['0000_studies.sql','0001_global_libraries.sql']){
+  for(const file of ['0000_studies.sql','0001_global_libraries.sql','0002_library_deletion.sql']){
    this.sqlite.exec(readFileSync(new URL(`../drizzle/${file}`,import.meta.url),'utf8'));
   }
  }
@@ -121,7 +121,7 @@ test('Study API persists create/save/open and rejects stale revisions without pa
  const catalog=await request('/studies');assert.equal(catalog.body.studies[0].name,'Renamed cell');
 });
 
-test('private robot versions survive publication, archive, and independent Study saves', async () => {
+test('private robot versions survive publication, archive, deletion, and independent Study saves', async () => {
  const {request,env}=fixture();
  const v1Fields={name:'Welding KR 60 HA',category:'Welding',home:[10,-90,90,0,0,0]};
  assert.equal((await request('/library','POST',v1Fields,null)).status,401);
@@ -176,6 +176,19 @@ test('private robot versions survive publication, archive, and independent Study
  assert.ok((await request('/library')).body.resources.every(row=>row.archived));
  assert.equal((await request(path,'PATCH',{archived:false})).status,200);
  assert.ok((await request('/library')).body.resources.every(row=>!row.archived));
+
+ assert.equal((await request(path,'DELETE',undefined,'owner-b')).status,404);
+ assert.equal((await request(path,'DELETE',undefined,null)).status,401);
+ assert.equal((await request('/library/kuka-kr60-ha','DELETE')).status,404);
+ assert.equal((await request(path,'DELETE')).status,200);
+ assert.deepEqual((await request('/library')).body.resources,[]);
+ assert.equal((await request(path,'PATCH',{archived:false})).status,404);
+ assert.equal((await request(path+'/versions','POST',{...writeVersion,baseVersion:2})).status,404);
+ assert.deepEqual((await request(path+'/1')).body.resource,v1);
+ assert.deepEqual((await request(path+'/2')).body.resource,v2);
+ assert.deepEqual((await request(onePath)).body.document.libraryRobots,[updated,b]);
+ assert.deepEqual((await request(twoPath)).body.document.libraryRobots,[c]);
+ assert.equal((await request(onePath,'PUT',{document,baseRevision:2})).status,200);
 });
 
 test('database Studies and geometry are scoped to authenticated visitors',async()=>{
@@ -276,7 +289,8 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
  const bytes = new Uint8Array([4, 7, 3]);
  const assetRef = await hash(bytes);
  const geometry = { assetRef, triangles: 1, metadata: { nodes: [] } };
- const fields = { name: 'JT fixture', category: 'Robot Equipment', geometry };
+ const thumbnail = 'data:image/webp;base64,UklGRg==';
+ const fields = { name: 'JT fixture', category: 'Robot Equipment', geometry: { ...geometry, thumbnail } };
  assert.equal((await request('/library', 'POST', fields)).status, 400);
 
  const uploaded = await worker.fetch(new Request(`https://simulation.test/api/assets/${assetRef}`, {
@@ -285,6 +299,7 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
  assert.equal(uploaded.status, 201);
  assert.equal((await request('/library', 'POST', fields, 'owner-b')).status, 400);
 
+ assert.equal((await request('/library', 'POST', { ...fields, geometry: { ...geometry, thumbnail: 'https://outside.test/pixel' } })).status, 400);
  const published = await request('/library', 'POST', fields);
  assert.equal(published.status, 201);
  const { resource } = published.body;
@@ -296,8 +311,10 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
  });
  assert.equal(moved.status, 201);
  assert.deepEqual(moved.body.resource.geometry, resource.geometry);
+ assert.equal(moved.body.resource.thumbnail, thumbnail);
  const rows = (await request('/library')).body.resources;
  assert.equal(rows.find(row => row.version === 2).category, 'Fixtures');
+ assert.equal(rows.find(row => row.version === 2).thumbnail, thumbnail);
  assert.equal((await request(path + '/1')).body.resource.category, 'Robot Equipment');
 
  const first = createBlankStudy('Workcell A');
@@ -309,10 +326,16 @@ test('JT library geometry is owner-scoped, can change categories, and persists i
  });
  first.geometry = [createInstance([0, 0, 0]), createInstance([10, 0, 0])];
  second.geometry = [createInstance([25, 0, 0])];
+ const studyPaths = [];
  for (const document of [first, second]) {
   const result = await request('/studies', 'POST', { document });
   assert.equal(result.status, 201);
-  const reopened = await request(`/studies/${result.body.study.id}`);
-  assert.deepEqual(reopened.body.document.geometry, document.geometry);
+  studyPaths.push([`/studies/${result.body.study.id}`, document.geometry]);
  }
+ assert.equal((await request(path, 'DELETE')).status, 200);
+ assert.deepEqual((await request('/library')).body.resources, []);
+ for (const [studyPath, instances] of studyPaths) {
+  assert.deepEqual((await request(studyPath)).body.document.geometry, instances);
+ }
+ assert.deepEqual((await request(`/assets/${assetRef}`)).body, bytes);
 });

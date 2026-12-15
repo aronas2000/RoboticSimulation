@@ -31,6 +31,9 @@ export class StudyStore {
  async archiveResource(id,archived){
   await this.request(`/library/${id}`,{method:'PATCH',body:JSON.stringify({archived})});
  }
+ async deleteResource(id){
+  await this.request(`/library/${id}`,{method:'DELETE'});
+ }
  async loadStudyResources(input){
   const robots=input?.libraryRobots;
   if(!Array.isArray(robots)||robots.length>MAX_LIBRARY_ROBOTS)return;

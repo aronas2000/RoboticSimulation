@@ -144,15 +144,10 @@ dialog p, .study-field, dialog label { color: var(--muted); }
   border-color: #b76558;
   color: #fff;
 }
-#library-preview, .library-joints, #import-progress {
+.library-joints, #import-progress {
   background: var(--control);
   border-color: var(--border);
   color: var(--aluminum);
-}
-#library-preview p { color: var(--muted); }
-#library-resource-list option:checked {
-  color: var(--aluminum);
-  background: var(--selected);
 }
 .form-error, .study-dialog .form-error, .solver-status.error, .status-bar .error {
   color: var(--danger) !important;
