@@ -215,7 +215,7 @@ function setJoints(joints, save = true) {
 function renderTransport() {
   const available=Boolean(program?.segments.length),duration=program?.duration??0;
   const playLabel=playing?'Pause simulation':'Play simulation';
-  if($('play').getAttribute('aria-label')!==playLabel){$('play').innerHTML=icon(playing?'pause':'play');$('play').setAttribute('aria-label',playLabel);}
+  if($('play').getAttribute('aria-label')!==playLabel){$('play').innerHTML=icon(playing?'pause':'play');$('play').setAttribute('aria-label',playLabel);$('play').title=playLabel;}
   const simulationLabel=playing?'Pause':'Play';
   if($('simulation-play').textContent!==simulationLabel)$('simulation-play').textContent=simulationLabel;
   $('simulation-play').disabled=$('simulation-stop').disabled=$('simulation-prev').disabled=$('simulation-next').disabled=!available;
@@ -291,7 +291,7 @@ function checkSimulationCollision({scanOnly=false}={}){
 
 function showSimulation(){
   workspaceLayout?.reveal('path');
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],4);
+  switchTab(['targets-tab','code-tab','verification-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','simulation-panel'],3);
   renderSimulationPanel();
 }
 
@@ -476,7 +476,7 @@ function refreshVerificationUI(){
 }
 function showVerification(){
   workspaceLayout?.reveal('path');
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],2);
+  switchTab(['targets-tab','code-tab','verification-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','simulation-panel'],2);
   renderVerificationPanel();
 }
 function runVerification(){
@@ -675,7 +675,7 @@ function olpAvailable(){
 }
 function showOlp(){
   workspaceLayout?.reveal('path');
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],1);
+  switchTab(['targets-tab','code-tab','verification-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','simulation-panel'],1);
   renderKrlPreview();
   updateSelectionCommands();
 }
@@ -999,7 +999,7 @@ $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEven
 
 $('joints-tab').addEventListener('click', () => {robotCenter?.stop('Jog tab changed');switchTab(['joints-tab','tcp-tab'],['joints-control','tcp-control'],0);robotCenter?.sync(true);});
 $('tcp-tab').addEventListener('click', () => { robotCenter?.stop('Jog tab changed');renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
-$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0));
+$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','simulation-panel'], 0));
 $('code-tab').addEventListener('click',showOlp);
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
@@ -1883,7 +1883,7 @@ function reorderOperationLocations(source,destination,before){
 
 function showPaths() {
   workspaceLayout?.reveal('path');
-  switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0);
+  switchTab(['targets-tab', 'code-tab', 'verification-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','simulation-panel'], 0);
 }
 
 $('path-select').onchange = event => {
@@ -2358,6 +2358,9 @@ function renderCollisionPanel(){
   $('collision-status').textContent=collisionJob?'Collision: checking':collisionResult?'Collision: '+collisionLabels[collisionResult.result.status]:enabledCollisionSets().length?'Collision: not checked':'Collision: no sets';
   $('collision-status').dataset.collision=collisionResult?.result.status??'unchecked';
   $('collision-set-count').textContent=enabledCollisionSets().length+' enabled / '+(project.collisionSets??[]).length+' sets';
+  const sets=project.collisionSets??[];
+  $('collision-set-list').innerHTML=sets.map(set=>'<tr><td>'+escape(set.name)+'</td><td>'+(set.enabled?'Enabled':'Off')+'</td></tr>').join('')
+    ||'<tr><td colspan="2">No collision sets</td></tr>';
   $('collision-results').hidden=!collisionResult;
   $('collision-details').replaceChildren();
   updateCollisionCommands();
@@ -2379,8 +2382,7 @@ function renderCollisionPanel(){
   }).join('')||'<tr><td colspan="5" class="empty-hint">No matching collision findings.</td></tr>';
 }
 function showCollisionPanel(){
-  workspaceLayout?.reveal('path');
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],3);
+  workspaceLayout?.reveal('collision');
   renderCollisionPanel();
 }
 function refreshCollisionUI(){
@@ -2445,7 +2447,6 @@ function currentCollisionCheck(show=true){
   }catch(error){$('collision-pose-status').textContent='Current pose check unavailable: '+error.message;$('collision-pose-status').dataset.collision='incomplete';$('collision-status').textContent='Collision: incomplete';$('collision-status').dataset.collision='incomplete';viewport?.showCollisionWitness(null,null);}
 }
 function checkLiveCollision(){if(!enabledCollisionSets().length){$('collision-live').checked=false;return;}currentCollisionCheck();}
-$('collision-tab').onclick=showCollisionPanel;
 $('run-collision-path').onclick=$('check-collision-path').onclick=()=>runCollisionPath();
 $('check-collision-pose').onclick=()=>{stop();showCollisionPanel();currentCollisionCheck();};
 $('collision-live').onchange=()=>{
