@@ -12,6 +12,8 @@ import { createBlankStudy, createRobotPath, MAX_ROBOT_PATHS, MAX_ROBOT_TARGETS, 
 import { createLibraryRobot, isPrivateResourceId, libraryRobotModel } from './library.js';
 import { LibraryDialog } from './library-dialog.js';
 import { compileProgram, sampleProgram, traceProgram } from './motion.js';
+import { timingParameters, validateTiming, progressTime } from './timing.js';
+import { cycleTimeReport, stepTime, selectedPlaybackRange, jointSeries, cycleTimeCSV } from './cycle-time.js';
 import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
 import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
@@ -66,6 +68,8 @@ let programError = '';
 let exportError = '';
 let traces = [];
 let playing = false;
+let playbackRange=null,simulationPhase='idle';
+let timingReport=null;
 let elapsed = 0;
 let activeTarget = null;
 let playbackFrameTarget = null;
@@ -166,19 +170,133 @@ function setJoints(joints, save = true) {
 }
 
 function renderTransport() {
+  const available=Boolean(program?.segments.length),duration=program?.duration??0;
   $('play').innerHTML = icon(playing ? 'pause' : 'play');
   $('play').setAttribute('aria-label', playing ? 'Pause simulation' : 'Play simulation');
-  $('timeline').max = program?.duration || 1;
-  $('timeline').value = elapsed;
-  $('timeline').disabled = !program?.segments.length;
-  $('play').disabled = !program?.segments.length;
-  $('playback-time').textContent = `${fixed(elapsed)} / ${fixed(program?.duration || 0)} s`;
+  $('simulation-play').textContent=playing?'Pause':'Play';
+  $('simulation-play').disabled=$('simulation-stop').disabled=$('simulation-prev').disabled=$('simulation-next').disabled=!available;
+  $('timeline').max = $('simulation-timeline').max=duration||1;
+  $('timeline').value = $('simulation-timeline').value=elapsed;
+  $('timeline').disabled = $('simulation-timeline').disabled = !available;
+  $('play').disabled = !available;
+  const label=fixed(elapsed,2)+' / '+fixed(duration,2)+' s';
+  $('playback-time').textContent=label;
+  $('simulation-time').textContent=label;
+  const target=activePath.targets.find(target=>target.id===activeTarget);
+  $('simulation-phase').textContent=(playing?'Playing':simulationPhase==='idle'?'Ready':'Paused')+
+    (target?' · '+target.name+' · '+(simulationPhase==='dwell'?'Dwell':'Motion'):'')+
+    (playbackRange?' · Selected location':' · Current operation');
+  $('simulation-scope').textContent=playbackRange?'Selected location: '+fixed(playbackRange.end-playbackRange.start,2)+' s':'Current operation';
+  $('simulation-rate').value=$('playback-rate').value;
+  const x=48+(duration?Math.max(0,Math.min(1,elapsed/duration)):0)*692;
+  for(const marker of document.querySelectorAll('[data-time-cursor]')){marker.setAttribute('x1',x);marker.setAttribute('x2',x);}
 }
 
+function pauseSimulation(){
+  playing=false;
+  persist();
+  renderTransport();
+}
 function stop() {
   if (playing) { playing = false; persist(); }
+  playbackRange=null;simulationPhase='idle';
   if (playbackFrameTarget) { playbackFrameTarget=null; renderLive(); }
   renderTransport();
+}
+
+function applySimulationTime(time,save=false){
+  if(!program?.segments.length)return;
+  elapsed=Math.max(0,Math.min(program.duration,time));
+  const state=sampleProgram(program,elapsed);
+  activeTarget=state.targetId;
+  simulationPhase=state.phase;
+  playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
+  setJoints(state.joints,save);
+  for(const row of $('targets-body').children)row.classList.toggle('current',row.dataset.id===activeTarget);
+  renderTransport();
+}
+
+function canMonitorCollision(){
+  return Boolean(viewport&&JOINTS.length&&enabledCollisionSets().length);
+}
+function checkSimulationCollision(){
+  if(!$('simulation-pause-collision').checked)return false;
+  const result=canMonitorCollision()?currentCollisionCheck():null;
+  if(result?.status==='overlap'||!result?.complete){
+    playing=false;
+    persist();renderTransport();
+    toast(result?.status==='overlap'?'Simulation paused: potential collision at sampled pose.':'Simulation paused: collision check unavailable or incomplete.',true);
+    return true;
+  }
+  return false;
+}
+
+function showSimulation(){
+  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],4);
+  renderSimulationPanel();
+}
+
+function renderSimulationPanel(){
+  timingReport=program?.segments.length?cycleTimeReport(program,activePath.targets):null;
+  $('simulation-owner').textContent=activePath.id?robotName()+' · '+activePath.name:'No active robot path';
+  $('simulation-estimate').textContent=timingReport?fixed(timingReport.total,3)+' s estimated cycle':programError?'Timing unavailable: '+programError:'Teach a location to estimate cycle time.';
+  for(const [id,value] of [['cycle-total',timingReport?.total],['cycle-motion',timingReport?.movement],['cycle-dwell',timingReport?.dwell],['cycle-ptp',timingReport?.ptp],['cycle-lin',timingReport?.lin]])$(id).textContent=value===undefined?'—':fixed(value,3)+' s';
+  $('cycle-export').disabled=!timingReport;
+  $('simulation-pause-collision').disabled=!canMonitorCollision();
+  if(!canMonitorCollision())$('simulation-pause-collision').checked=false;
+  const report=timingReport;
+  $('cycle-rows').innerHTML=report?report.rows.map((row,i)=>'<tr data-cycle-location="'+escape(row.id)+'"><td>'+String(i+1).padStart(2,'0')+'</td><td><button type="button" class="verification-locate" data-cycle-select="'+escape(row.id)+'">'+escape(row.name)+'</button></td><td>'+escape(row.motion)+'</td>'+
+    [row.start,row.move,row.dwell,row.arrival,row.end,row.total].map(value=>'<td>'+fixed(value,3)+'</td>').join('')+
+    '<td><button type="button" class="button" data-cycle-play="'+escape(row.id)+'">Play</button></td></tr>').join(''):'<tr><td colspan="10" class="empty-hint">No compiled motion.</td></tr>';
+  $('cycle-breakdown').innerHTML=report?report.rows.map(row=>'<span class="cycle-motion-block" style="width:'+(100*row.move/report.total)+'%" title="'+escape(row.name)+' · '+fixed(row.move,3)+' s motion"></span>'+(row.dwell?'<span class="cycle-dwell-block" style="width:'+(100*row.dwell/report.total)+'%" title="'+escape(row.name)+' · '+fixed(row.dwell,3)+' s dwell"></span>':'')).join(''):'';
+  const joint=$('simulation-joint'),previous=joint.value;
+  joint.replaceChildren(...JOINTS.map((item,index)=>new Option(item.name,String(index))));
+  if([...joint.options].some(option=>option.value===previous))joint.value=previous;
+  renderJointGraphs();
+  updateSimulationCommands();
+  renderTransport();
+}
+
+function renderJointGraphs(){
+  const index=Number($('simulation-joint').value),joint=program?.model.joints[index];
+  const points=joint&&timingReport?jointSeries(program,index):[];
+  const unit=joint?.type==='prismatic'?'mm':'°';
+  for(const [id,field,label,units] of [['joint-position-graph','position','Joint position',unit],['joint-velocity-graph','velocity','Joint velocity',unit+'/s']]){
+    if(!points.length){$(id).innerHTML='<text x="48" y="64" fill="currentColor" font-size="13">No compiled motion</text>';continue;}
+    let min=Math.min(...points.map(point=>point[field])),max=Math.max(...points.map(point=>point[field]));
+    if(field==='velocity'){min=Math.min(min,0);max=Math.max(max,0);}
+    if(max-min<1e-9){min-=1;max+=1;}
+    const range=max-min;min-=range*.06;max+=range*.06;
+    const duration=program.duration||1,x=t=>48+t/duration*692,y=v=>110-(v-min)/(max-min)*84;
+    const grid=Array.from({length:5},(_,i)=>{
+      const fraction=i/4,v=min+(max-min)*fraction,t=duration*fraction;
+      return '<line x1="48" x2="740" y1="'+y(v)+'" y2="'+y(v)+'" stroke="currentColor" opacity=".12"/>'+
+        '<text x="43" y="'+(y(v)+3)+'" text-anchor="end" fill="currentColor" opacity=".8" font-size="10">'+fixed(v,1)+'</text>'+
+        '<line x1="'+x(t)+'" x2="'+x(t)+'" y1="26" y2="110" stroke="currentColor" opacity=".12"/>'+
+        '<text x="'+x(t)+'" y="126" text-anchor="middle" fill="currentColor" opacity=".8" font-size="10">'+fixed(t,1)+'</text>';
+    }).join('');
+    const polyline=points.map(point=>x(point.time).toFixed(2)+','+y(point[field]).toFixed(2)).join(' ');
+    $(id).innerHTML='<text x="48" y="15" fill="currentColor" font-size="11">'+escape(joint.name+' · '+label+' ('+units+')')+'</text>'+grid+
+      '<polyline points="'+polyline+'" fill="none" stroke="'+(field==='position'?'#00b8d4':'#e5a64e')+'" stroke-width="1.7" vector-effect="non-scaling-stroke"/>'+
+      '<line data-time-cursor x1="'+x(elapsed)+'" x2="'+x(elapsed)+'" y1="26" y2="110" stroke="#ff5500" stroke-width="1.6"/>'+
+      '<text x="744" y="126" fill="currentColor" font-size="10">s</text>';
+  }
+}
+function updateSimulationCommands(){
+  $('simulation-selected').disabled=!program?.segments.length||selectedIds.size!==1;
+  $('open-simulation').disabled=!activePath.id;
+  const available=canMonitorCollision();
+  $('simulation-pause-collision').disabled=!available;
+  if(!available)$('simulation-pause-collision').checked=false;
+}
+function playSelectedLocation(id=selectedId){
+  const range=program&&selectedPlaybackRange(program,id);
+  if(!range)return;
+  stop();playbackRange=range;
+  applySimulationTime(range.start);
+  if(checkSimulationCollision())return;
+  playing=true;renderTransport();
 }
 
 function redrawPath() {
@@ -287,7 +405,7 @@ function refreshVerificationUI(){
 }
 function showVerification(){
   if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab'],['targets-panel','code-panel','verification-panel','collision-panel'],2);
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],2);
   renderVerificationPanel();
 }
 function runVerification(){
@@ -356,6 +474,10 @@ function renderLocationProperties() {
   const result=activeVerification();
   const rows=result?targets.map(target=>result.locations.find(row=>row.id===target.id)).filter(Boolean):[];
   $('location-verification').textContent=!rows.length?'Not verified':rows.length===1?verificationLabels[rows[0].status]+(rows[0].issues.length?' · '+rows[0].issues[0].message:''):rows.map(row=>verificationLabels[row.status]).filter((value,index,array)=>array.indexOf(value)===index).join(' / ');
+  const timing=targets.map(timingParameters);
+  $('location-acceleration').textContent=timing.every(t=>t.accelerationPct===timing[0].accelerationPct)?timing[0].accelerationPct+'%':'Mixed';
+  $('location-dwell').textContent=timing.every(t=>t.dwellSeconds===timing[0].dwellSeconds)?fixed(timing[0].dwellSeconds,3)+' s':'Mixed';
+  $('batch-acceleration').value='';$('batch-dwell').value='';
   $('batch-motion').value = '';
   $('batch-speed').value = '';
 }
@@ -434,6 +556,7 @@ function renderRows() {
   const result=activeVerification();
   const statuses=new Map(result?.locations.map(row=>[row.id,row.status])??[]);
   const collisionStates=new Map(collisionResult?.result.rows.map(row=>[row.id,row.status])??[]);
+  const durations=new Map(program?.segments.map(segment=>[segment.targetId,segment.duration])??[]);
   $('targets-body').innerHTML = activePath.targets.map((target, i) => {
     const pose = targetPose(target);
     const names=frameNames(locationAssignment(target));
@@ -442,6 +565,7 @@ function renderRows() {
       <td><input class="target-name" aria-label="Target ${i + 1} name" maxlength="64" value="${escape(target.name)}"/></td>
       <td><select class="motion-select ${target.motion === 'LIN' ? 'lin' : ''}" aria-label="Target ${i + 1} motion"><option${target.motion === 'PTP' ? ' selected' : ''}>PTP</option><option${target.motion === 'LIN' ? ' selected' : ''}>LIN</option></select></td>
       <td class="speed-cell"><input type="number" class="target-speed" aria-label="Target ${i + 1} speed" min="1" max="${target.motion === 'PTP' ? 100 : 2000}" value="${target.speed}"/><small>${target.motion === 'PTP' ? '%' : 'mm/s'}</small></td>
+      <td class="target-timing">${timingParameters(target).accelerationPct}%</td><td class="target-timing">${fixed(timingParameters(target).dwellSeconds,2)}</td><td class="target-timing">${durations.has(target.id)?fixed(durations.get(target.id),2):'—'}</td>
       <td class="target-frame" title="${escape(names.tool)}">${escape(names.tool)}</td><td class="target-frame" title="${escape(names.base)}">${escape(names.base)}</td>
       <td class="target-position">${fixed(pose.x, 0)} ${fixed(pose.y, 0)} ${fixed(pose.z, 0)}</td>
       <td class="target-verification">${verificationBadge(statuses.get(target.id))}</td>
@@ -482,6 +606,7 @@ function compile() {
   redrawPath();
   renderVerificationPanel();
   renderCollisionPanel();
+  renderSimulationPanel();
 }
 
 function renderKrlPreview(){
@@ -563,6 +688,7 @@ function updateSelectionCommands() {
   $('export-krl').title=verificationBlocksExport()?'Resolve verification errors and incomplete checks before exporting.':'Export draft KRL (controller verification required)';
   $('verify-path').disabled=$('run-verification').disabled=!activePath.id||!activePath.targets.length||Boolean(verificationJob);
   updateCollisionCommands();
+  updateSimulationCommands();
   $('viewport-fit-selection').disabled = !viewport?.canFitSelection(selection);
   $('open-frame-manager').disabled=$('center-frame-manager').disabled=!JOINTS.length;
 }
@@ -598,8 +724,8 @@ $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEven
 
 $('joints-tab').addEventListener('click', () => switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 0));
 $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
-$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 0));
-$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 1));
+$('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0));
+$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 1));
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
@@ -745,12 +871,15 @@ $('location-batch-form').onsubmit = event => {
   const text = $('batch-speed').value.trim();
   const speed = text === '' ? null : Number(text);
   const toolId=$('batch-tool').value, baseId=$('batch-base').value;
-  if (!type && speed === null && !toolId && !baseId) return;
+  const acceleration=$('batch-acceleration').value.trim(),dwell=$('batch-dwell').value.trim();
+  const timing={...(acceleration!==''?{accelerationPct:Number(acceleration)}:{}),...(dwell!==''?{dwellSeconds:Number(dwell)}:{})};
+  try{validateTiming(timing);}catch(error){toast(error.message,true);return;}
+  if (!type && speed === null && !toolId && !baseId && !Object.keys(timing).length) return;
   pathEdit('Edit location properties', () => {
     const targets=batchLocations(activePath.targets, [...selectedIds], { motion:type, speed });
     const next=targets.map(target=>{
       if(!selectedIds.has(target.id))return target;
-      const updated={...target,...(toolId?{toolId}:{}),...(baseId?{baseId}:{})};
+      const updated={...target,...timing,...(toolId?{toolId}:{}),...(baseId?{baseId}:{})};
       validateFrameAssignment(updated,motion.frames);
       return updated;
     });
@@ -848,37 +977,58 @@ $('tool-length').addEventListener('change', event => {
 
 function togglePlayback() {
   if (!program?.segments.length) return;
-  if (playing) { stop(); return; }
-  if (elapsed >= program.duration) elapsed = 0;
-  const state = sampleProgram(program, elapsed);
-  activeTarget = state.targetId;
-  playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
-  setJoints(state.joints, false);
+  if (playing) { pauseSimulation(); return; }
+  const end=playbackRange?.end??program.duration;
+  if(elapsed>=end-1e-7)elapsed=playbackRange?.start??0;
+  applySimulationTime(elapsed);
+  if(checkSimulationCollision())return;
   playing = true;
   renderTransport();
 }
-$('play').addEventListener('click', togglePlayback);
-$('reset-playback').addEventListener('click', () => {
+function resetPlayback(){
+  stop();elapsed=0;activeTarget=null;
+  if(program?.segments.length)setJoints(activePath.startJoints);
+  renderTransport();renderRows();
+}
+function seekSimulation(time){
   stop();
-  elapsed = 0;
-  activeTarget = null;
-  setJoints(activePath.startJoints);
-  renderTransport();
-  renderRows();
-});
-$('timeline').addEventListener('input', event => {
-  const requestedTime = Number(event.target.value);
-  stop();
-  elapsed = requestedTime;
-  if (program) {
-    const state = sampleProgram(program, elapsed);
-    activeTarget = state.targetId;
-    playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
-    setJoints(state.joints);
+  applySimulationTime(time,true);
+}
+$('play').addEventListener('click',togglePlayback);
+$('simulation-play').onclick=togglePlayback;
+$('reset-playback').addEventListener('click',resetPlayback);
+$('simulation-stop').onclick=resetPlayback;
+$('timeline').addEventListener('input',event=>seekSimulation(Number(event.target.value)));
+$('simulation-timeline').oninput=event=>seekSimulation(Number(event.target.value));
+$('simulation-rate').onchange=event=>{$('playback-rate').value=event.target.value;renderTransport();};
+$('playback-rate').onchange=renderTransport;
+$('simulation-prev').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,-1));};
+$('simulation-next').onclick=()=>{if(program)seekSimulation(stepTime(program,elapsed,1));};
+$('simulation-selected').onclick=()=>{if(selectedIds.size===1)playSelectedLocation();};
+$('simulation-full').onclick=()=>{stop();elapsed=0;togglePlayback();};
+$('simulation-tab').onclick=$('open-simulation').onclick=showSimulation;
+$('simulation-joint').onchange=renderJointGraphs;
+$('simulation-pause-collision').onchange=()=>{
+  if($('simulation-pause-collision').checked){
+    $('collision-live').checked=true;
+    if(playing)checkSimulationCollision();
   }
-  renderTransport();
-  renderRows();
-});
+};
+$('cycle-export').onclick=()=>{
+  if(timingReport)download('taelox-cycle-time.csv',cycleTimeCSV(timingReport,activePath.name),'text/csv;charset=utf-8');
+};
+$('cycle-rows').onclick=event=>{
+  const id=event.target.closest('[data-cycle-select]')?.dataset.cycleSelect;
+  const play=event.target.closest('[data-cycle-play]')?.dataset.cyclePlay;
+  if(id){selectTarget(id,false);renderSimulationPanel();}
+  if(play){selectTarget(play,false);playSelectedLocation(play);}
+};
+for(const id of ['joint-position-graph','joint-velocity-graph'])$(id).onclick=event=>{
+  if(!program?.segments.length)return;
+  const svg=$(id),point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
+  const local=point.matrixTransform(svg.getScreenCTM().inverse());
+  seekSimulation((local.x-48)/692*program.duration);
+};
 
 $('project-name').addEventListener('change', event => {
   project.name = event.target.value.trim().slice(0, 64) || 'Untitled study';
@@ -965,20 +1115,17 @@ function animate(now) {
   if (playing && program) {
     // A hidden browser tab pauses the visual clock instead of skipping the program.
     const delta = Math.min((now - lastFrame) / 1000, 0.1);
-    elapsed = Math.min(program.duration, elapsed + delta * Number($('playback-rate').value));
-    const state = sampleProgram(program, elapsed);
-    playbackFrameTarget=activePath.targets.find(target=>target.id===state.targetId)??null;
-    setJoints(state.joints, false);
-    if (state.targetId !== activeTarget) {
-      activeTarget = state.targetId;
-      for (const row of $('targets-body').children) row.classList.toggle('current', row.dataset.id === activeTarget);
-    }
-    if (elapsed >= program.duration) { playing = false; playbackFrameTarget=null; renderLive(); persist(); }
+    const end=playbackRange?.end??program.duration;
+    applySimulationTime(Math.min(end,elapsed+delta*Number($('playback-rate').value)));
+    if(elapsed>=end-1e-7){playing=false;persist();}
     renderTransport();
   }
   lastFrame = now;
   if (!$('workspace').hidden) {
-    if($('collision-live').checked&&now-collisionLastCheck>=200){collisionLastCheck=now;checkLiveCollision();}
+    if(($('collision-live').checked||(playing&&$('simulation-pause-collision').checked))&&now-collisionLastCheck>=200){
+      collisionLastCheck=now;
+      if(playing&&$('simulation-pause-collision').checked)checkSimulationCollision();else checkLiveCollision();
+    }
     viewport?.render();
     if (project.pickReference) renderReferenceCoordinates();
   }
@@ -1429,7 +1576,7 @@ $('operations-tree').oncontextmenu = event => {
 };
 
 function showPaths() {
-  switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel'], 0);
+  switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0);
 }
 
 $('path-select').onchange = event => {
@@ -1688,6 +1835,7 @@ function cancelCollisionJob(){const job=collisionJob;collisionJob=null;job?.work
 function resetCollisionState(){
   cancelCollisionJob();collisionResult=null;collisionLive=null;collisionWitness=null;collisionMessage='';
   $('collision-live').checked=false;
+  $('simulation-pause-collision').checked=false;
   $('collision-pose-status').textContent='Live sampled checks off.';
   $('collision-pose-status').dataset.collision='unchecked';
   viewport?.showCollisionWitness(null,null);
@@ -1722,6 +1870,8 @@ function updateCollisionCommands(){
   $('run-collision-path').disabled=$('check-collision-path').disabled=!hasSets||!activePath.targets.length||!program?.segments.length||Boolean(collisionJob)||!viewport;
   $('check-collision-pose').disabled=!hasSets||!viewport;
   $('collision-live').disabled=!hasSets||!viewport||!JOINTS.length;
+  $('simulation-pause-collision').disabled=!hasSets||!viewport||!JOINTS.length;
+  if($('simulation-pause-collision').disabled)$('simulation-pause-collision').checked=false;
   $('clear-collision-results').disabled=!collisionJob&&!collisionResult&&!collisionWitness&&!collisionMessage;
 }
 function renderCollisionPanel(){
@@ -1751,7 +1901,7 @@ function renderCollisionPanel(){
 }
 function showCollisionPanel(){
   if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
-  switchTab(['targets-tab','code-tab','verification-tab','collision-tab'],['targets-panel','code-panel','verification-panel','collision-panel'],3);
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],3);
   renderCollisionPanel();
 }
 function refreshCollisionUI(){
@@ -1807,6 +1957,7 @@ function currentCollisionCheck(show=true){
       collisionWitness={fingerprint};
       viewport?.showCollisionWitness(collisionLive.scene,q,witnesses);
     }
+    return result;
   }catch(error){$('collision-pose-status').textContent='Current pose check unavailable: '+error.message;$('collision-pose-status').dataset.collision='incomplete';$('collision-status').textContent='Collision: incomplete';$('collision-status').dataset.collision='incomplete';viewport?.showCollisionWitness(null,null);}
 }
 function checkLiveCollision(){if(!enabledCollisionSets().length){$('collision-live').checked=false;return;}currentCollisionCheck();}
@@ -1831,6 +1982,9 @@ $('collision-details').onclick=event=>{
   if(!witness?.closest)return;
   stop();$('collision-live').checked=false;
   if(row.id)selectTarget(row.id,false);
+  const segment=program?.segments.find(segment=>segment.targetId===row.id);
+  if(segment)applySimulationTime(progressTime(segment,witness.fraction));
+  else if(program?.segments.length)applySimulationTime(0);
   setJoints(witness.joints);
   collisionWitness={fingerprint:collisionResult.fingerprint};
   viewport?.showCollisionWitness(collisionResult.scene,witness.joints,[witness.closest]);
