@@ -18,6 +18,10 @@ The delivery plan is the active sequence for Taelox. It uses Process Simulate as
 
 The current GitHub source includes continuous interval checks and conservative swept-volume envelopes. See [continuous collision analysis](CONTINUOUS_COLLISION.md) for the coverage contract, limits, acceptance tests and deployment handoff. The historical Sites baseline above does not establish that these newer GitHub changes are deployed.
 
+## PS-style UI/UX milestone 1
+
+The ribbon is now generated from a shared command catalog. See [Ribbon and command architecture](RIBBON_COMMANDS.md) for command state/dispatch, Quick Access, command search and acceptance checks. Existing engineering handlers and Study data remain unchanged. The historical Sites baseline does not verify this newer GitHub release.
+
 ## Architecture
 
 | Area | Entry points |
@@ -28,6 +32,7 @@ The current GitHub source includes continuous interval checks and conservative s
 | Versioned resources and robot instances | `src/library.js`, `src/models.js`, `src/main.js`, `src/viewport.js` |
 | Geometry import and articulation | `src/geometry.js`, `src/jt-worker.js`, `src/jt-kinematics.js`, `src/kinematics-editor.js`, `tools/jt-decoder/` |
 | FK, IK, motion and draft KRL | `src/robot.js`, `src/motion.js`, `src/krl.js` |
+| Ribbon / command architecture | `src/command-catalog.js`, `src/command-workspace.js`, `src/command-workspace.css` |
 | Continuous collision and swept envelopes | `src/collision.js`, `src/mesh-bvh.js`, `src/swept-volume.js`, `src/continuous-collision.js`, `src/collision-worker.js` |
 | Tests and CI | `test/`, `.github/workflows/ci.yml` |
 

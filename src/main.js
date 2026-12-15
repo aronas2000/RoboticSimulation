@@ -2,6 +2,7 @@ import './style.css';
 import './welcome.css';
 import './theme.css';
 import './workspace.css';
+import './command-workspace.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
@@ -26,7 +27,9 @@ import { pickIntentLabels } from './picking.js';
 import { frameSettings, frameOptions, frameDefinition, activeAssignment, locationAssignment, toolArgument, baseWorldMatrix, tcpInBase, validateFrameConfig, validateFrameAssignment, upsertFrame, deleteFrame, rootMatrix } from './frames.js';
 import { FRAME_METHODS, requiredFramePoints, buildWorldFrame, ownedFramePose } from './frame-construction.js';
 import { selectLocations, selectedLocations, moveLocations, reverseLocations, insertionIndex, copyLocations, batchLocations, transformLocations, CommandHistory } from './path-editing.js';
-import { bindRibbonTabs, trackDrag, WorkspaceLayout } from './workspace-layout.js';
+import { trackDrag, WorkspaceLayout } from './workspace-layout.js';
+import { CommandRegistry, mountCommandWorkspace } from './command-workspace.js';
+import { shortcutCommand } from './command-catalog.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -34,7 +37,7 @@ const escape = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<
 const fixed = (value, digits = 1) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value).toFixed(digits);
 let project = upgradeStudyPaths(createBlankStudy());
 let motion = project;
-let studies;
+let studies,commandRegistry,commandWorkspace;
 const placementFields = ['x','y','z','a','b','c'];
 const robotName = () => motion === project ? definition(project).name : motion.name;
 const emptyPath = { startJoints: [], targets: [] };
@@ -180,9 +183,10 @@ function setJoints(joints, save = true) {
 
 function renderTransport() {
   const available=Boolean(program?.segments.length),duration=program?.duration??0;
-  $('play').innerHTML = icon(playing ? 'pause' : 'play');
-  $('play').setAttribute('aria-label', playing ? 'Pause simulation' : 'Play simulation');
-  $('simulation-play').textContent=playing?'Pause':'Play';
+  const playLabel=playing?'Pause simulation':'Play simulation';
+  if($('play').getAttribute('aria-label')!==playLabel){$('play').innerHTML=icon(playing?'pause':'play');$('play').setAttribute('aria-label',playLabel);}
+  const simulationLabel=playing?'Pause':'Play';
+  if($('simulation-play').textContent!==simulationLabel)$('simulation-play').textContent=simulationLabel;
   $('simulation-play').disabled=$('simulation-stop').disabled=$('simulation-prev').disabled=$('simulation-next').disabled=!available;
   $('timeline').max = $('simulation-timeline').max=duration||1;
   $('timeline').value = $('simulation-timeline').value=elapsed;
@@ -1295,43 +1299,36 @@ for (const [id, object] of [['show-robot', 'robot'], ['show-table', 'station'], 
   });
 }
 document.addEventListener('keydown', event => {
-  if ($('workspace').hidden || document.querySelector('dialog[open]') || event.altKey || event.repeat) return;
-  const editingText = event.target.closest?.('input,select,textarea,[contenteditable=true]');
-  if (event.ctrlKey || event.metaKey) {
-    if (editingText) return;
-    const key = event.key.toLowerCase();
-    const commands = { z: event.shiftKey ? 'path-redo' : 'path-undo', y: 'path-redo', c: 'location-copy', x: 'location-cut', v: 'location-paste' };
-    if (key === 'a' && selection?.kind === 'location' && activePath.targets.length) {
-      event.preventDefault();
-      const ids = activePath.targets.map(target => target.id);
-      applyLocationSelection(ids, ids.at(-1), ids[0]);
-      renderRows(); renderOperations(); redrawPath();
-    } else if (commands[key] && !$(commands[key]).disabled && (['z','y'].includes(key) || selection?.kind === 'location' || event.target.closest?.('#path-editor,#operations-tree'))) {
-      event.preventDefault(); $(commands[key]).click();
-    }
-    return;
+  if(event.defaultPrevented||document.querySelector('dialog[open]')||event.altKey||event.repeat||event.isComposing)return;
+  const workspace=!$('workspace').hidden;
+  const editingText=Boolean(event.target.closest?.('input,select,textarea,[contenteditable=true]'));
+  const buttonFocused=Boolean(event.target.closest?.('button'));
+  const mod=event.ctrlKey||event.metaKey,key=event.key.toLowerCase();
+  if(workspace&&mod&&event.shiftKey&&key==='f'){
+    event.preventDefault();commandWorkspace?.focusSearch();return;
   }
-  if (event.key === 'Delete' && !editingText && selection?.kind === 'location') { event.preventDefault(); deleteLocations(); return; }
-  if (event.key === 'Escape') {
+  if(workspace&&!mod&&event.key==='Escape'){
     if(frameDraft){event.preventDefault();closeFrameBuilder();return;}
-    if ($('selection-actions').matches(':popover-open')) return;
-    clearSelection();
+    if($('selection-actions').matches(':popover-open')||$('quick-access-menu').matches(':popover-open'))return;
+    if(!editingText)clearSelection();
     return;
   }
-  if (event.target.closest('input,select,textarea,button')) return;
-  if (event.code === 'Space') {
+  if(workspace&&mod&&!editingText&&key==='a'&&!event.shiftKey&&selection?.kind==='location'&&activePath.targets.length){
     event.preventDefault();
-    togglePlayback();
+    const ids=activePath.targets.map(target=>target.id);
+    applyLocationSelection(ids,ids.at(-1),ids[0]);
+    renderRows();renderOperations();redrawPath();return;
+  }
+  const id=shortcutCommand(event,{workspace,editingText,buttonFocused,locationSelected:selection?.kind==='location',
+    locationContext:selection?.kind==='location'||Boolean(event.target.closest?.('#path-editor,#operations-tree'))});
+  if(!id||!commandRegistry)return;
+  // File accelerators retain the application's existing browser override.
+  // Other unavailable commands do not swallow normal browser editing.
+  if(commandRegistry.state(id)?.disabled){
+    if(id.startsWith('file-'))event.preventDefault();
     return;
   }
-  const command = {
-    t: 'teach-target', r: 'open-robot-center', v: 'focus-viewport',
-    f: event.shiftKey ? 'viewport-fit-selection' : 'viewport-fit',
-  }[event.key.toLowerCase()];
-  if (command) {
-    event.preventDefault();
-    $(command).click();
-  }
+  event.preventDefault();commandRegistry.execute(id);
 });
 $('project-name').value=project.name;$('tool-length').value=motion.toolLength;
 compile();renderLive();renderObjects();
@@ -1820,7 +1817,7 @@ $('operations-tree').oncontextmenu = event => {
     const location = path.targets.find(target => target.id === row.locationId);
     if (!location) return;
     showLocationActions(location.id, event, anchor);
-  } else showCommandMenu(path.name, [['Set Current Operation', activateBrowsedOperation]], event, anchor);
+  } else showCommandMenu(path.name, [['Set Current Operation', () => commandRegistry?.execute('set-current-operation')]], event, anchor);
 };
 
 function showPaths() {
@@ -1915,7 +1912,7 @@ function showLocationActions(id, event, anchor) {
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
     ['Offset selected locations', 'location-offset'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
-  ].filter(([, command]) => !$(command).disabled).map(([label, command]) => [label, () => $(command).click()]);
+  ].filter(([, command]) => !commandRegistry?.state(command)?.disabled).map(([label, command]) => [label, () => commandRegistry?.execute(command)]);
   if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
 }
 
@@ -1931,12 +1928,12 @@ function showSelectionActions(target, event) {
   }
   handleViewportPick(target);
   const actions = [];
-  if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => viewport.fitSelection(target)]);
+  if (viewport?.canFitSelection(target)) actions.push(['Fit selection', () => commandRegistry?.execute('viewport-fit-selection')]);
   if(JOINTS.length&&viewport)actions.push(['Construct TCP / base frame',()=>openFrameBuilder({kind:target.kind==='asset'?'base':'tool',reference:target.reference})]);
   if (target.kind === 'robot') {
-    actions.push(['Open Robot Center', openRobotCenter]);
-    if(eligibleEquipment().length)actions.push(['Equipment manager',()=>openEquipmentManager()]);
-    if (!$('teach-target').disabled) actions.push(['Teach location', () => $('teach-target').click()]);
+    actions.push(['Open Robot Center', () => commandRegistry?.execute('open-robot-center')]);
+    if(eligibleEquipment().length)actions.push(['Equipment manager',()=>commandRegistry?.execute('open-equipment')]);
+    if (!commandRegistry?.state('teach-target')?.disabled) actions.push(['Teach location', () => commandRegistry?.execute('teach-target')]);
     if (target.link !== undefined) actions.push(['Select parent robot', () => selectRobot(robotFor(target.id))]);
   }
   const object = target.kind === 'robot' ? robotFor(target.id) : project.geometry.find(asset => asset.id === target.id);
@@ -2072,7 +2069,7 @@ $('asset-remove').onclick=async()=>{
  dropPickReference('asset', id);
  viewport?.removeAsset(id);project.geometry=project.geometry.filter(a=>a.id!==id);clearSelection();persist();
 };
-bindRibbonTabs();
+// The command catalog mounts the ribbon after all legacy handlers are bound.
 
 // Physical equipment instances retain their original asset IDs and mesh paths.
 function robotDisplayName(robot){return robot===project?definition(project).name:robot.name;}
@@ -2828,9 +2825,27 @@ studies=new Studies({getDocument:()=>project,loadDocument:replaceStudy,stop,toas
  const welcome=view==='welcome';$('welcome-page').hidden=!welcome;$('workspace').hidden=welcome;$('app').classList.toggle('show-welcome',welcome);
  if(welcome){closeFrameBuilder();$('robot-center').hidden=true;$('selection-actions').hidePopover();resetPathHistory();cancelVerification();verificationCache.clear();verificationFailure=null;resetCollisionState();}
  else { renderOperations(); requestAnimationFrame(()=>viewport?.resize()); }
+ commandWorkspace?.closeSearch();commandWorkspace?.refresh();
 }});
 const libraryDialog = new LibraryDialog({store:studies.store,insert:insertLibraryResource,update:updateLibraryRobot});
 $('open-global-libraries').onclick=()=>{stop();libraryDialog.open();};
 $('welcome-library').onclick=()=>{stop();libraryDialog.open({manageOnly:true});};
 $('update-library-robot').onclick=()=>{stop();libraryDialog.open({target:motion});};
-await studies.init();
+commandRegistry=new CommandRegistry({
+ context:()=>({workspace:!$('workspace').hidden,study:Boolean(studies.session.record),busy:studies.busy,modal:Boolean(document.querySelector('dialog[open]'))}),
+ report:message=>toast(message,true)
+});
+commandWorkspace=mountCommandWorkspace(commandRegistry);
+// Canonical controls retain the original engineering enablement rules. Observe
+// their state changes, including async worker results and save lifecycle.
+let commandRefreshQueued=false;
+const queueCommandRefresh=()=>{
+ if(commandRefreshQueued)return;commandRefreshQueued=true;
+ requestAnimationFrame(()=>{commandRefreshQueued=false;commandWorkspace.refresh();});
+};
+const commandObserver=new MutationObserver(queueCommandRefresh);
+for(const control of commandRegistry.targets.values())commandObserver.observe(control,{attributes:true,attributeFilter:['disabled','aria-pressed','aria-label','title','checked'],childList:true,subtree:true,characterData:true});
+for(const aliases of commandRegistry.aliases.values())for(const alias of aliases)commandObserver.observe(alias,{attributes:true,attributeFilter:['disabled']});
+for(const node of [$('workspace'),...document.querySelectorAll('dialog')])commandObserver.observe(node,{attributes:true,attributeFilter:['hidden','inert','open']});
+document.addEventListener('change',queueCommandRefresh);
+await studies.init();commandWorkspace.refresh();

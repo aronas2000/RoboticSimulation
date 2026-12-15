@@ -150,31 +150,3 @@ export class WorkspaceLayout {
   }
 }
 
-export function bindRibbonTabs() {
-  const tabs = [...document.querySelectorAll('[data-ribbon]')];
-  const groups = [...document.querySelectorAll('[data-tabs]')];
-  const ribbon = $('ribbon');
-  function select(tab) {
-    for (const button of tabs) {
-      const active = button === tab;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-selected', String(active));
-      button.tabIndex = active ? 0 : -1;
-    }
-    for (const group of groups) group.hidden = !group.dataset.tabs.split(' ').includes(tab.dataset.ribbon);
-    ribbon.setAttribute('aria-labelledby', tab.id);
-    ribbon.scrollLeft = 0;
-  }
-  for (const [index, tab] of tabs.entries()) {
-    tab.onclick = () => select(tab);
-    tab.onkeydown = event => {
-      const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
-        ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
-      if (next === undefined) return;
-      event.preventDefault();
-      select(tabs[next]);
-      tabs[next].focus();
-    };
-  }
-  select($('ribbon-tab-home'));
-}

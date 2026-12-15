@@ -55,11 +55,7 @@ export class Studies {
   addEventListener('beforeunload',event=>{if(this.session.dirty){this.session.buffer().catch(()=>{});event.preventDefault();event.returnValue='';}});
   addEventListener('online',()=>{if(this.session.dirty)this.session.writeDraft().catch(error=>this.report(error));if(!$('welcome-page').hidden)this.refresh();});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&this.session.dirty){this.session.buffer().catch(()=>{});this.session.writeDraft().catch(()=>{});}});
-  document.addEventListener('keydown',event=>{
-   if(!(event.ctrlKey||event.metaKey)||event.altKey||document.querySelector('dialog[open]'))return;
-   if(event.key.toLowerCase()==='s'){event.preventDefault();event.shiftKey?this.newDialog(true):this.save();}
-   if(event.key.toLowerCase()==='o'){event.preventDefault();this.welcome();}
-  });
+  // File accelerators are dispatched by the shared workspace command registry.
  }
  markDirty(){this.session.markDirty();}
  status({record,dirty,state,recoverySaved}){
