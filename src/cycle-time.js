@@ -10,9 +10,16 @@ export function cycleTimeReport(program,targets=[]){
 export function playbackBoundaries(program){
  return [...new Set([0,...program.segments.flatMap(segment=>[segment.start+segment.motionDuration,segment.start+segment.duration])])].sort((a,b)=>a-b);
 }
-export function stepTime(program,time,direction){
- const bounds=playbackBoundaries(program),epsilon=1e-7;
- return direction>0?bounds.find(value=>value>time+epsilon)??program.duration:bounds.findLast(value=>value<time-epsilon)??0;
+export function stepTime(program,time,direction,range=null){
+ const start=range?.start??0,end=range?.end??program.duration;
+ const bounds=[...new Set([start,...playbackBoundaries(program).filter(value=>value>=start&&value<=end),end])].sort((a,b)=>a-b),epsilon=1e-7;
+ return direction>0?bounds.find(value=>value>time+epsilon)??end:bounds.findLast(value=>value<time-epsilon)??start;
+}
+export function contiguousPlaybackRange(program,ids){
+ const wanted=new Set(ids),indices=program.segments.flatMap((s,i)=>wanted.has(s.targetId)?[i]:[]);
+ if(!indices.length||indices.length!==wanted.size||indices.at(-1)-indices[0]+1!==indices.length)return null;
+ const first=program.segments[indices[0]],last=program.segments[indices.at(-1)];
+ return {start:first.start,end:last.start+last.duration};
 }
 export function selectedPlaybackRange(program,id){
  const segment=program.segments.find(segment=>segment.targetId===id);
@@ -22,8 +29,11 @@ export function selectedPlaybackRange(program,id){
 // end boundary instead of reporting the next segment's start assignment.
 export function samplePlayback(program,time,range=null){
  if(!range)return sampleProgram(program,time);
- const segment=program.segments.find(item=>item.start===range.start&&item.start+item.duration===range.end);
- return segment?sampleSegment(segment,Math.max(range.start,Math.min(range.end,time))):sampleProgram(program,time);
+ const clamped=Math.max(range.start,Math.min(range.end,time));
+ // At the end of a selected range retain the last included location, not
+ // the next operation segment (which can have a different TCP/base).
+ const segment=clamped>=range.end-1e-9?program.segments.find(item=>item.start+item.duration===range.end):null;
+ return segment?sampleSegment(segment,range.end):sampleProgram(program,clamped);
 }
 // Always sample every segment, including exact arrival and dwell boundaries.
 // Adaptive per-segment subdivisions keep plots bounded for long programs.

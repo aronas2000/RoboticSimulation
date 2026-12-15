@@ -35,7 +35,7 @@ export class PathEditorWorkspace{
   this.table.addEventListener('copy',e=>{if(this.editing||!this.cursor)return;const text=this.copyText();if(text!==null){e.clipboardData.setData('text/plain',text);e.preventDefault();e.stopPropagation();}});
   this.table.addEventListener('paste',e=>{if(this.editing||!this.cursor)return;e.preventDefault();e.stopPropagation();this.paste(e.clipboardData.getData('text/plain'));});
   $('path-load-filter').oninput=()=>this.renderLoad();
-  $('path-load-all').onclick=()=>{for(const owner of this.available().slice(0,MAX_LOADED_PATHS))this.pickerSelection.set(pathKey(owner),owner);this.renderLoad();};
+  $('path-load-all').onclick=()=>{this.pickerSelection=new Map(resolveLoadedPaths(this.available().slice(0,MAX_LOADED_PATHS),this.available(),this.getActive()).map(owner=>[pathKey(owner),owner]));this.renderLoad();};
   $('path-load-reset').onclick=()=>{this.pickerSelection=new Map();const owner=this.getActive();if(owner.pathId)this.pickerSelection.set(pathKey(owner),owner);this.renderLoad();};
   $('path-load-list').onchange=e=>{
    const input=e.target.closest('[data-path-load-key]');if(!input)return;
@@ -273,6 +273,7 @@ export class PathEditorWorkspace{
    event.stopPropagation();return;
   }
   if(mod&&key.toLowerCase()==='v'&&this.cursor){event.stopPropagation();return;}
+  if(mod&&['x','a'].includes(key.toLowerCase())){event.preventDefault();event.stopPropagation();if(key.toLowerCase()==='x')this.toast('Use Cut Locations for location clipboard operations.');else{const row=this.rowMap.get(this.cursor.key),rows=this.rows.filter(r=>pathKey(r.owner)===pathKey(row.owner)),cols=visibleColumns(this.prefs).map(c=>c.id);this.anchor={key:rows[0].key,col:cols[0]};this.cursor={key:rows.at(-1).key,col:cols.at(-1)};this.paintCells();this.focusCell(this.cursor);this.refresh();}return;}
   if(mod||event.altKey)return;
   let next=null;
   const moves={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
@@ -348,8 +349,7 @@ export class PathEditorWorkspace{
  applyPaste(text,cell){
   if(!this.validCell(cell))throw Error('Select a starting cell.');
   const row=this.rowMap.get(cell.key);if(!row.current||!this.getCanEdit(row.owner))throw Error('Paste into the current operation only.');
-  const range=this.range(),start=range?.rows[0]?.key===cell.key&&range.cols.includes(cell.col)?cell:cell;
-  const patches=cellPastePatches(row.op.path.targets,visibleColumns(this.prefs).map(c=>c.id),row.target.id,start.col,text);
+  const patches=cellPastePatches(row.op.path.targets,visibleColumns(this.prefs).map(c=>c.id),row.target.id,cell.col,text);
   this.editCells(row.owner,patches,'Paste cells');this.render();if(this.validCell(cell))this.setCursor(cell,{select:false});
  }
  paste(text){try{this.applyPaste(text,this.cursor);}catch(error){this.toast(error.message,true);}}
