@@ -10,11 +10,11 @@ export function programName(name) {
   return (`RS_${clean || 'STUDY'}`).slice(0, 24);
 }
 
-export function exportKRL(input) {
+export function exportKRL(input, { pathName } = {}) {
   const project = validateProject(input);
   const model=definition(project);
   if(model.joints.length!==6||model.joints.some(j=>j.type!=='revolute'))throw new Error('KRL export requires a six-axis revolute robot.');
-  const name = programName(project.name);
+  const name = programName(pathName ?? project.name);
   const lines = [
     '&ACCESS RVP', '&REL 1', `DEF ${name}()`,
     model.id==='generic-6r-v1'?'; DRAFT - GENERIC 6R KINEMATICS, NOT A VALIDATED KUKA MODEL':`; DRAFT - ${comment(model.name)} - CONTROLLER VERIFICATION REQUIRED`,
@@ -22,6 +22,7 @@ export function exportKRL(input) {
     '; Cartesian S/T and external axes are not generated.',
     '; Simulation timings do not emulate a KUKA controller.',
     `; Study: ${comment(project.name)}`,
+    ...(pathName ? [`; Path: ${comment(pathName)}`] : []),
     'BAS (#INITMOV,0)', '$ADVANCE = 0',
     `$TOOL = {X 0.000, Y 0.000, Z ${number(project.toolLength)}, A 0.000, B 0.000, C 0.000}`,
     '$BASE = {X 0.000, Y 0.000, Z 0.000, A 0.000, B 0.000, C 0.000}',
