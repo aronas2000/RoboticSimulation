@@ -1,0 +1,179 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --slate: #0d1117;
+  --graphite: #1c2128;
+  --aluminum: #e5edf3;
+  --orange: #ff5500;
+  --cyan: #00d8ff;
+  --muted: #a4b2bf;
+  --border: #414d59;
+  --control: #151b22;
+  --hover: #283541;
+  --selected: #15343e;
+  --danger: #ffb5a3;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --navy: var(--slate);
+  --line: var(--border);
+  color: var(--aluminum);
+  background: var(--slate);
+  font-family: "Space Grotesk", "Segoe UI", sans-serif;
+  accent-color: var(--cyan);
+  scrollbar-color: #586775 var(--slate);
+}
+
+body:has(#app.show-welcome) {
+  --home-bg: var(--slate);
+  --home-panel: var(--graphite);
+  --home-line: var(--border);
+  --home-text: var(--aluminum);
+  --home-muted: var(--muted);
+  --home-accent: var(--orange);
+  --home-cyan: var(--cyan);
+}
+
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+:where(input, select, textarea, button):focus-visible { outline-color: var(--cyan); }
+
+.taelox-mark {
+  display: inline-block;
+  flex: none;
+  width: 42px;
+  aspect-ratio: 151 / 124;
+  background: url("/images/taelox-brand-reference.webp") 50% 13% / 890% auto no-repeat;
+  mix-blend-mode: lighten;
+}
+.title-bar .taelox-mark { width: 25px; }
+.taelox-wordmark { display: inline-flex; align-items: center; gap: 7px; }
+.home-brand strong { font-weight: 700; }
+
+.home-hero {
+  border-radius: 5px;
+  background: radial-gradient(ellipse at 78% 63%, #16303b 0%, transparent 50%),
+    linear-gradient(115deg, var(--graphite), var(--slate) 68%);
+}
+.home-hero-visual {
+  background-image: linear-gradient(#6b879823 1px, transparent 1px),
+    linear-gradient(90deg, #6b879823 1px, transparent 1px);
+}
+.home-hero-visual::before { background: linear-gradient(90deg, var(--graphite), transparent 43%); }
+.home-hero-visual figcaption { font-family: var(--mono); }
+#welcome-page .study-catalog { background: var(--slate); }
+#welcome-page .study-list-table th { background: var(--graphite); }
+
+#workspace, .ribbon-tabs, .title-bar, .viewport, .code-panel { background: var(--slate); }
+.ribbon-tabs button.active { border-bottom-color: var(--orange); }
+.ribbon, .dock-title, .objects-dock > .dock-title, .viewer-toolbar,
+.path-toolbar, .properties-title, .floating-title, .status-bar, .dock-tabs,
+.target-table th, .kin-table th {
+  background: var(--graphite);
+  color: var(--aluminum);
+  border-color: var(--border);
+}
+.dock, .floating-panel { background: var(--control); color: var(--aluminum); }
+.floating-panel { border-color: var(--border); box-shadow: 0 8px 26px #0009; }
+.ribbon-group, .properties-viewer, .object-file, .target-table td, .kin-table td,
+.control-tabs, .tcp-readout, .flange-fields, .kin-table-wrap { border-color: var(--border); }
+.splitter, .toolbar-divider { background: #37424d; }
+.splitter:hover { background: var(--cyan); }
+.ribbon-group > small, .viewport-title small, .viewport-help, .object-details, .empty-hint,
+.operations-note, .operations-note strong, .properties-viewer > #selection-properties,
+.model-caption, .joint-label > span, .joint-value, .joint-limits, .tool-length-label,
+.control-caption, .xyz-readout, .abc-readout, .abc-readout b, .orientation-note,
+.cartesian-step, .property-pair label, .property-triple label, .properties-viewer small,
+.editor-options label, .flange-fields label, .flange-fields legend, .flange-fields small,
+.editor-buttons span, .object-row small, .target-index, .speed-cell small { color: var(--muted); }
+.command > svg, .viewer-toolbar > .icon, .op-target small,
+.viewport-title, .xyz-readout strong, .solver-status, .axis-z { color: var(--cyan); }
+.axis-x { color: var(--orange); }
+.axis-y { color: #85dda0; }
+
+.command:hover, .command.toggle:has(input:checked), .op-target.active,
+.object-row.active, .path-toolbar button:hover, .path-toolbar button.active,
+.target-table tr.selected {
+  background: var(--selected);
+  border-color: #387183;
+}
+.dock-tab { background: var(--selected); color: var(--cyan); }
+.control-tabs button.active { border-color: var(--cyan); color: var(--cyan); }
+.target-table tr.current > td:first-child { box-shadow: inset 3px 0 var(--cyan); }
+
+#workspace input:not([type="range"], [type="checkbox"]),
+#workspace select, dialog input:not([type="checkbox"], [type="file"]), dialog select,
+.study-dialog .study-field input, .study-dialog .study-field select,
+.target-go, .welcome-ribbon-button, .button, .property-buttons button,
+.editor-buttons button, .cartesian-buttons button {
+  background: var(--control);
+  border-color: var(--border);
+  color: var(--aluminum);
+}
+#workspace :is(button, input, select):focus-visible,
+#welcome-page button:focus-visible, dialog :is(button, input, select):focus-visible {
+  outline-color: var(--cyan);
+}
+#workspace input, #workspace #timeline { accent-color: var(--cyan); }
+#workspace button:hover:not(:disabled):is(.button, .target-go, .welcome-ribbon-button),
+dialog button:hover:not(:disabled):not(.primary):not(.danger) { background: var(--hover); }
+.motion-select.lin { color: var(--cyan); }
+.target-name { background: transparent; }
+
+:where(#workspace, dialog) :is(input[type="number"], pre),
+#playback-time, .target-index, .target-position, .motion-select, .op-target small,
+.joint-label strong, .joint-limits, .xyz-readout strong, .abc-readout, .tcp-readout {
+  font-family: var(--mono);
+}
+#playback-time, .target-position { color: var(--muted); }
+
+dialog, #app.show-welcome ~ .study-dialog {
+  color: var(--aluminum);
+  background: var(--graphite);
+  border-color: var(--border);
+  box-shadow: 0 24px 70px #000a;
+}
+dialog::backdrop, #app.show-welcome ~ .study-dialog::backdrop { background: #070b12c7; }
+dialog p, .study-field, dialog label { color: var(--muted); }
+.dialog-heading { background: var(--slate); color: var(--aluminum); }
+.dialog-actions { background: transparent; border-color: var(--border); }
+.study-dialog .dialog-actions button, #app.show-welcome ~ .study-dialog .dialog-actions button {
+  color: var(--aluminum);
+  background: var(--control);
+  border-color: var(--border);
+}
+.button.primary, .dialog-actions button.primary, .study-dialog .dialog-actions button.primary,
+#app.show-welcome ~ .study-dialog .dialog-actions button.primary {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: var(--slate);
+  font-weight: 700;
+}
+.study-dialog .dialog-actions button.danger {
+  background: #602d2c;
+  border-color: #b76558;
+  color: #fff;
+}
+#library-preview, .library-joints, #import-progress {
+  background: var(--control);
+  border-color: var(--border);
+  color: var(--aluminum);
+}
+#library-preview p { color: var(--muted); }
+#library-resource-list option:checked {
+  color: var(--aluminum);
+  background: var(--selected);
+}
+.form-error, .study-dialog .form-error, .solver-status.error, .status-bar .error {
+  color: var(--danger) !important;
+}
+.toast { background: var(--graphite); color: var(--aluminum); border: 1px solid var(--border); }
+.toast.error, #webgl-error { background: #402623; border-color: #956054; color: var(--danger); }
+
+@media (max-width: 530px) {
+  .home-brand .taelox-mark { width: 32px; }
+  .home-hero-visual::before { background: linear-gradient(0deg, var(--graphite), transparent 35%); }
+}

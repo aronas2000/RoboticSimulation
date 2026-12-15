@@ -1,5 +1,6 @@
 import './style.css';
 import './welcome.css';
+import './theme.css';
 import { forward as fk, inverse as ik, poseFromMatrix, matrixFromPose } from './robot.js';
 import { definition } from './models.js';
 import { Studies } from './studies.js';
