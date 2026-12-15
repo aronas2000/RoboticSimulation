@@ -115,3 +115,9 @@ export function reorderTreeLocations(targets,ids,destination,before=true){
  if(!selected.length||i<0)return targets;
  return [...rest.slice(0,i+(before?0:1)),...selected,...rest.slice(i+(before?0:1))];
 }
+
+export function moveTreeRefs(layout,study,tree,refs,folderId){
+ let next=layout??emptyTreeLayout();
+ for(const ref of refs)next=editTreeLayout(next,study,tree,'move',{ref,folderId});
+ return next;
+}

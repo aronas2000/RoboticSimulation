@@ -1,4 +1,4 @@
-import {emptyTreeLayout,availableTreeRefs,treeRefKey,folderOf,nextFolderName,editTreeLayout,pruneTreeLayout,MAX_TREE_FOLDERS} from './tree-layout.js';
+import {emptyTreeLayout,folderOf,nextFolderName,editTreeLayout,moveTreeRefs,MAX_TREE_FOLDERS} from './tree-layout.js';
 import {selectionKey} from './viewer-interactions.js';
 
 const $=id=>document.getElementById(id);
@@ -68,12 +68,12 @@ export class TreeViewers{
   $('tree-move-cancel').onclick=()=>$('tree-move-dialog').close();
   $('tree-move-form').onsubmit=e=>{
    e.preventDefault();const m=this.moving;if(!m)return;
-   try{this.move(m.type,m.ref,$('tree-move-destination').value||null);$('tree-move-dialog').close();}
+   try{this.move(m.type,m.refs,$('tree-move-destination').value||null);$('tree-move-dialog').close();}
    catch(error){$('tree-move-error').textContent=error.message;$('tree-move-error').hidden=false;}
   };
   $('tree-move-dialog').addEventListener('close',()=>{this.moving=null;});
  }
- newState(){return {closed:new Set(),selected:null,focused:null,anchor:null,renaming:null,nodes:[],rows:[]};}
+ newState(){return {closed:new Set(),opened:new Set(),selected:null,focused:null,anchor:null,renaming:null,multi:new Set(),nodes:[],rows:[]};}
  reset(){
   this.drag=null;this.moving=null;
   for(const type of Object.keys(CONFIG)){this.state[type]=this.newState();$(CONFIG[type].filter).value='';}
@@ -81,7 +81,13 @@ export class TreeViewers{
  data(type){return (this.getStudy().treeLayout??emptyTreeLayout())[type];}
  buildObjects(){
   const study=this.getStudy(),vp=this.getViewport(),entries=[];
-  const displayed=target=>{const object=vp?.objectForPick(target);return object?vp.objectDisplayed(object):null;};
+  const cache=new WeakMap();
+  function visible(object){
+   if(cache.has(object))return cache.get(object);
+   const value=object.isMesh?vp.meshDisplayed(object):object.children.some(child=>visible(child));
+   cache.set(object,value);return value;
+  }
+  const displayed=target=>{const object=vp?.objectForPick(target);return object?visible(object):null;};
   const assetNode=asset=>{
    const target={kind:'asset',id:asset.id,path:''},entry=vp?.assets.get(asset.id);
    const tree=node(sceneKey(target),asset.name,{icon:'cube',target,ref:asset.attachment?null:{kind:'asset',id:asset.id},rename:true,checked:asset.visible!==false,displayed:displayed(target),detail:asset.attachment?'Attached':asset.equipment?this.categoryName(asset.equipment.category):(asset.format??'Geometry').toUpperCase(),category:asset.equipment?'equipment':'geometry',branch:!!entry?.nodes.length,search:'geometry '+(asset.equipment?this.categoryName(asset.equipment.category):'')});
@@ -128,15 +134,26 @@ export class TreeViewers{
  build(type){return type==='objects'?this.buildObjects():this.buildOperations();}
  reveal(type,k){
   if(!k)return;
-  const s=this.state[type];walk(this.build(type),(n,ancestors)=>{if(n.key===k){for(const ancestor of ancestors)s.closed.delete(ancestor.key);}});
+  const s=this.state[type];walk(this.build(type),(n,ancestors)=>{if(n.key===k){for(const ancestor of ancestors){s.closed.delete(ancestor.key);s.opened.add(ancestor.key);}}});
  }
  revealObject(target){this.reveal('objects',sceneKey(target));this.state.objects.selected=sceneKey(target);}
- revealOperation(owner){if(!owner)return;this.reveal('operations',opKey(owner));this.state.operations.selected=opKey(owner);}
+ clearObjectSelection(){this.state.objects.selected=null;this.state.objects.anchor=null;}
+ revealOperation(owner){
+  const s=this.state.operations;s.multi.clear();s.selected=owner?opKey(owner):null;
+  if(!owner)return;this.reveal('operations',opKey(owner));
+  const path=opKey({robotId:owner.robotId,pathId:owner.pathId});
+  s.closed.delete(path);s.opened.add(path);
+ }
+ isOpen(type,n){
+  const s=this.state[type];
+  return !s.closed.has(n.key)&&(s.opened.has(n.key)||!n.target&&!n.owner||n.current);
+ }
  focusOperation(owner){this.focus('operations',opKey(owner));}
  focus(type,k){if(!k)return;const s=this.state[type];s.focused=k;const element=$(CONFIG[type].element);const row=[...element.querySelectorAll('[data-tree-key]')].find(r=>r.dataset.treeKey===k);if(row){for(const other of element.querySelectorAll('[data-tree-key]'))other.tabIndex=other===row?0:-1;row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});}}
  selected(type,n){
   if(n.target)return this.selectedObject(n.target);
   if(n.owner){
+   const s=this.state.operations;if(s.multi.size)return s.multi.has(n.key);
    const active=this.getActive();
    if(n.location&&n.owner.robotId===active.robotId&&n.owner.pathId===active.pathId)return active.locationIds.has(n.owner.locationId);
    const browsed=this.getBrowsed();
@@ -152,7 +169,8 @@ export class TreeViewers{
   if(s.renaming&&root.contains(active)&&active.matches('input.tree-inline-name'))return;
   const focusInside=root.contains(active),previous=active?.closest?.('[data-tree-key]')?.dataset.treeKey;
   s.nodes=this.build(type);const q=$(c.filter).value.trim().toLowerCase(),nodes=filterNodes(s.nodes,q),rows=[];
-  function flatten(items,depth){for(const n of items){const branch=n.branch||n.children.length>0,open=branch&&(!s.closed.has(n.key)||!!q);rows.push({n,depth,branch,open});if(open)flatten(n.children,depth+1);}}
+  const isOpen=n=>this.isOpen(type,n);
+  function flatten(items,depth){for(const n of items){const branch=n.branch||n.children.length>0,open=branch&&(isOpen(n)||!!q);rows.push({n,depth,branch,open});if(open)flatten(n.children,depth+1);}}
   flatten(nodes,1);s.rows=rows;
   if(!rows.some(r=>r.n.key===s.focused))s.focused=rows.find(r=>this.selected(type,r.n))?.n.key??rows[0]?.n.key;
   root.innerHTML=rows.map(({n,depth,branch,open})=>{
@@ -175,14 +193,28 @@ export class TreeViewers{
  }
  current(type){
   const s=this.state[type];
-  return find(s.nodes,s.selected??s.focused);
+  return find(s.nodes,s.selected);
+ }
+ selectedNodes(type){
+  const s=this.state[type];
+  if(type==='operations'&&s.multi.size)return [...s.multi].map(k=>find(s.nodes,k)).filter(Boolean);
+  if(type==='objects'){
+   const selected=this.getObjectSelection().map(t=>find(s.nodes,sceneKey(t))).filter(Boolean);
+   if(selected.length)return selected;
+   const n=this.current(type);return n&&!n.target?[n]:[];
+  }
+  const n=this.current(type);return n?[n]:[];
+ }
+ movable(type){
+  const nodes=this.selectedNodes(type);
+  return nodes.length&&nodes.every(n=>n.ref)?nodes.map(n=>n.ref):[];
  }
  refresh(){
   for(const type of Object.keys(CONFIG)){
-   const s=this.state[type],n=this.current(type),[create,rename,move,remove,expand,collapse]=CONFIG[type].commands;
+   const s=this.state[type],nodes=this.selectedNodes(type),n=nodes.length===1?nodes[0]:null,[create,rename,move,remove,expand,collapse]=CONFIG[type].commands;
    $(create).disabled=this.data(type).folders.length>=MAX_TREE_FOLDERS;
    $(rename).disabled=!(n?.rename||n?.ref?.kind==='folder');
-   $(move).disabled=!n?.ref;
+   $(move).disabled=!this.movable(type).length;
    $(remove).disabled=n?.ref?.kind!=='folder';
    $(expand).disabled=!s.rows.some(r=>r.branch&&!r.open);
    $(collapse).disabled=!s.rows.some(r=>r.branch&&r.open);
@@ -190,7 +222,7 @@ export class TreeViewers{
   this.registry.refresh();
  }
  row(type,event){const k=event.target.closest('[data-tree-key]')?.dataset.treeKey;return k?find(this.state[type].nodes,k):null;}
- toggle(type,n){const s=this.state[type];s.closed.has(n.key)?s.closed.delete(n.key):s.closed.add(n.key);this.render(type);this.focus(type,n.key);}
+ toggle(type,n){const s=this.state[type];if(this.isOpen(type,n)){s.closed.add(n.key);s.opened.delete(n.key);}else{s.closed.delete(n.key);s.opened.add(n.key);}this.render(type);this.focus(type,n.key);}
  click(type,event){
   const n=this.row(type,event);if(!n)return;
   if(event.target.matches('.tree-inline-name'))return;
@@ -207,8 +239,23 @@ export class TreeViewers{
     if(a>=0&&b>=0)this.selectObjects(visible.slice(Math.min(a,b),Math.max(a,b)+1).map(r=>r.target),{shiftKey:true});
     else this.selectObjects([n.target],event);
    }else{this.selectObjects([n.target],event);s.anchor=n.key;}
-  }else if(type==='operations'&&n.owner)this.browseOperation(n.owner,event);
-  else{this.render(type);}
+  }else if(type==='operations'&&n.owner){
+   if(n.location){s.multi.clear();this.browseOperation(n.owner,event);}
+   else if(event.ctrlKey||event.metaKey||event.shiftKey){
+    const previous=s.multi.size?[...s.multi]:[opKey(this.getBrowsed())].filter(k=>k&&find(s.nodes,k)?.ref?.kind==='path');
+    const next=new Set(previous),range=s.rows.filter(r=>r.n.ref?.kind==='path').map(r=>r.n.key);
+    if(event.shiftKey&&range.includes(s.anchor)&&range.includes(n.key))for(const k of range.slice(Math.min(range.indexOf(s.anchor),range.indexOf(n.key)),Math.max(range.indexOf(s.anchor),range.indexOf(n.key))+1))next.add(k);
+    else if(event.ctrlKey||event.metaKey){next.has(n.key)?next.delete(n.key):next.add(n.key);}
+    else next.add(n.key);
+    s.multi=next;s.anchor=n.key;
+    if(next.size===1){const chosen=find(s.nodes,[...next][0]);s.multi.clear();s.selected=chosen.key;this.browseOperation(chosen.owner);}
+    else {s.selected=next.size?[...next].at(-1):null;this.clearBrowse();this.render(type);}
+   }else{s.multi.clear();s.anchor=n.key;this.browseOperation(n.owner,event);}
+  }else{
+   if(type==='operations'){s.multi.clear();this.clearBrowse();}
+   else {this.clearScene();s.selected=n.key;}
+   this.render(type);
+  }
   this.focus(type,n.key);this.refresh();
  }
  doubleClick(type,event){
@@ -229,7 +276,7 @@ export class TreeViewers{
   else if(event.key==='ArrowRight'){if(row.branch&&!row.open)this.toggle(type,n);else if(row.open&&s.rows[index+1]?.depth>row.depth)next=s.rows[index+1];}
   else if(event.key==='ArrowLeft'){if(row.open)this.toggle(type,n);else next=s.rows.slice(0,index).reverse().find(r=>r.depth===row.depth-1);}
   else if(event.key==='Enter'||event.key===' '){this.select(type,n,event);}
-  else if(event.key==='F2'){s.selected=n.key;this.rename(type);}
+  else if(event.key==='F2'){this.select(type,n);this.rename(type);}
   else if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey){this.contextMenu(type,event);}
   else return;
   event.preventDefault();event.stopPropagation();if(next)this.focus(type,next.n.key);
@@ -240,11 +287,13 @@ export class TreeViewers{
   const anchor=event.target.getBoundingClientRect(),s=this.state[type];s.selected=n.key;s.focused=n.key;
   if(type==='objects'&&n.target){this.objectMenu(n.target,event);return;}
   if(type==='operations'&&n.location&&n.rename){this.locationMenu(n.owner.locationId,event,anchor);return;}
-  if(n.owner)this.browseOperation(n.owner,event);
+  if(n.owner){if(!s.multi.has(n.key)){s.multi.clear();this.browseOperation(n.owner,event);}}
+  else if(type==='operations'){s.multi.clear();this.clearBrowse();}
+  else {this.clearScene();s.selected=n.key;}
   this.render(type);this.focus(type,n.key);
   const [create,rename,move,remove,expand,collapse]=CONFIG[type].commands;
   const actions=[];
-  if(n.owner)actions.push(['Set Current Operation',()=>this.activateOperation(n.owner)]);
+  if(n.owner&&s.multi.size<=1)actions.push(['Set Current Operation',()=>this.activateOperation(n.owner)]);
   for(const id of [create,rename,move,remove,expand,collapse])if(!this.registry.state(id)?.disabled)actions.push([this.registry.state(id).label,()=>this.registry.execute(id)]);
   if(actions.length)this.showMenu(n.label,actions,event,anchor);
  }
@@ -255,13 +304,13 @@ export class TreeViewers{
  }
  create(type){
   try{
-   const n=this.current(type),parent=n?.ref?.kind==='folder'?n.ref.id:null,id=crypto.randomUUID(),data=this.data(type);
+   const nodes=this.selectedNodes(type),n=nodes.length===1?nodes[0]:null,parent=n?.ref?.kind==='folder'?n.ref.id:null,id=crypto.randomUUID(),data=this.data(type);
    this.commit(type,'create',{folderId:parent,id,name:nextFolderName(data,parent,CONFIG[type].prefix)});
-   const s=this.state[type];s.selected=folderKey(id);this.reveal(type,s.selected);this.render(type);this.rename(type);
+   const s=this.state[type];if(type==='objects')this.clearScene();else this.clearBrowse();s.multi.clear();s.selected=folderKey(id);this.reveal(type,s.selected);this.render(type);this.rename(type);
   }catch(error){this.toast(error.message,true);}
  }
  rename(type){
-  const n=this.current(type);if(!n||!(n.rename||n.ref?.kind==='folder'))return;
+  const nodes=this.selectedNodes(type),n=nodes.length===1?nodes[0]:null;if(!n||!(n.rename||n.ref?.kind==='folder'))return;
   const s=this.state[type];s.selected=n.key;s.renaming=n.key;this.reveal(type,n.key);this.render(type);
   const input=$(CONFIG[type].element).querySelector('.tree-inline-name');if(!input){s.renaming=null;return;}
   input.focus();input.select();
@@ -273,61 +322,65 @@ export class TreeViewers{
    if(!value){this.toast('Enter a nonempty name.',true);input.focus();return;}
    try{
     // Release the inline editor before the existing render handlers run.
-    s.renaming=null;
+    done=true;s.renaming=null;
     if(n.ref?.kind==='folder')this.commit(type,'rename',{ref:n.ref,name:value});
     else if(n.target)this.onRenameObject(n.target,value);
     else this.renameOperation(n.owner,value);
     done=true;this.render(type);this.focus(type,n.key);
-   }catch(error){s.renaming=n.key;this.toast(error.message,true);input.focus();}
+   }catch(error){done=false;s.renaming=n.key;this.toast(error.message,true);input.focus();}
   };
   input.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();commit();}else if(e.key==='Escape'){e.preventDefault();cancel();}};
   input.addEventListener('blur',()=>{if(!done)cancel();});
  }
  ungroup(type){
-  const n=this.current(type);if(n?.ref?.kind!=='folder')return;
+  const nodes=this.selectedNodes(type),n=nodes.length===1?nodes[0]:null;if(n?.ref?.kind!=='folder')return;
   if(!window.confirm('Remove group "'+n.label+'"? Its contents will be kept in the parent group.'))return;
   try{this.state[type].selected=null;this.commit(type,'delete',{ref:n.ref});}catch(error){this.toast(error.message,true);}
  }
- move(type,ref,folderId){
-  if(!ref)throw Error('Select a movable object or operation.');
-  this.commit(type,'move',{ref,folderId});
+ move(type,refs,folderId){
+  const list=Array.isArray(refs)?refs:[refs];
+  if(!list.length||list.some(ref=>!ref))throw Error('Select movable objects or operations.');
+  const study=this.getStudy();study.treeLayout=moveTreeRefs(study.treeLayout,study,type,list,folderId);
+  this.persist();
   const s=this.state[type];
-  if(folderId!==null)s.closed.delete(folderKey(folderId));
-  this.reveal(type,s.selected);this.render(type);this.focus(type,s.selected);
+  if(folderId!==null){s.closed.delete(folderKey(folderId));s.opened.add(folderKey(folderId));}
+  this.reveal(type,s.selected);this.renderObjects();this.renderOperations();this.focus(type,s.selected);
  }
  openMove(type){
-  const n=this.current(type);if(!n?.ref)return;
-  this.moving={type,ref:n.ref};const data=this.data(type),study=this.getStudy();
+  const refs=this.movable(type);if(!refs.length)return;
+  this.moving={type,refs};const data=this.data(type),study=this.getStudy();
   const options=[new Option('Root','')];
   for(const f of data.folders){
-   try{editTreeLayout(study.treeLayout,study,type,'move',{ref:n.ref,folderId:f.id});}
+   try{moveTreeRefs(study.treeLayout,study,type,refs,f.id);}
    catch{continue;}
    const labels=[f.name];let p=f.parentId;
    while(p!==null){const parent=data.folders.find(x=>x.id===p);if(!parent)break;labels.unshift(parent.name);p=parent.parentId;}
    options.push(new Option(labels.join(' / '),f.id));
   }
   $('tree-move-title').textContent=type==='operations'?'Move to Compound Operation':'Move to Object Group';
-  $('tree-move-destination').replaceChildren(...options);$('tree-move-destination').value=folderOf(data,n.ref)??'';
+  $('tree-move-destination').replaceChildren(...options);$('tree-move-destination').value=folderOf(data,refs[0])??'';
   $('tree-move-error').hidden=true;$('tree-move-dialog').showModal();
  }
+
  assignNewPath(ref){
-  const n=this.current('operations');
+  const nodes=this.selectedNodes('operations'),n=nodes.length===1?nodes[0]:null;
   if(n?.ref?.kind!=='folder')return;
   const study=this.getStudy();study.treeLayout=editTreeLayout(study.treeLayout,study,'operations','move',{ref,folderId:n.ref.id});
  }
  expandAll(type,open){
-  const s=this.state[type];s.closed.clear();if(!open)walk(s.nodes,n=>{if(n.key!=='root'&&(n.branch||n.children.length))s.closed.add(n.key);});
+  const s=this.state[type];s.closed.clear();s.opened.clear();walk(s.nodes,n=>{if(n.key!=='root'&&(n.branch||n.children.length))(open?s.opened:s.closed).add(n.key);});
   this.render(type);
  }
  dragStart(type,event){
   const n=this.row(type,event);if(!n||!n.ref&&!(n.location&&n.rename)){event.preventDefault();return;}
-  this.drag={type,node:n};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',n.label);
+  const refs=n.ref?(this.selected(type,n)&&this.movable(type).length?this.movable(type):[n.ref]):[];
+  this.drag={type,node:n,refs};event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',n.label);
  }
  dropTarget(type,event){
   const source=this.drag,n=this.row(type,event);
   if(!source||source.type!==type||!n||n.key===source.node.key)return null;
   if(source.node.ref&&Object.hasOwn(n,'dropFolder')){
-   try{editTreeLayout(this.getStudy().treeLayout,this.getStudy(),type,'move',{ref:source.node.ref,folderId:n.dropFolder});return {n,folder:n.dropFolder};}catch{return null;}
+   try{moveTreeRefs(this.getStudy().treeLayout,this.getStudy(),type,source.refs,n.dropFolder);return {n,folder:n.dropFolder};}catch{return null;}
   }
   if(type==='operations'&&source.node.location&&n.location&&source.node.rename&&n.rename&&source.node.owner.robotId===n.owner.robotId&&source.node.owner.pathId===n.owner.pathId){
    const bounds=event.target.closest('[data-tree-key]').getBoundingClientRect();return {n,before:event.clientY<bounds.top+bounds.height/2};
@@ -344,7 +397,7 @@ export class TreeViewers{
   const dest=this.dropTarget(type,event),source=this.drag;this.clearDrop();this.drag=null;
   if(!dest||!source)return;event.preventDefault();
   try{
-   if(Object.hasOwn(dest,'folder')){this.state[type].selected=source.node.key;this.move(type,source.node.ref,dest.folder);}
+   if(Object.hasOwn(dest,'folder')){this.state[type].selected=source.node.key;this.move(type,source.refs,dest.folder);}
    else this.reorderLocations(source.node.owner,dest.n.owner,dest.before);
   }catch(error){this.toast(error.message,true);}
  }

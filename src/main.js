@@ -530,7 +530,7 @@ function applyLocationSelection(ids, primary, anchor = primary) {
   }
   browsedOperation = { ...locationOwner(), locationId: selectedId };
   treeViewers?.revealOperation(browsedOperation);
-  selection = { kind: 'location', id: selectedId, ...locationOwner() };sceneSelections=[];
+  selection = { kind: 'location', id: selectedId, ...locationOwner() };sceneSelections=[];treeViewers?.clearObjectSelection();
   viewport?.select(null);
   for (const panel of ['asset-properties', 'library-robot-properties', 'link-properties']) $(panel).hidden = true;
   renderObjects();
@@ -1447,7 +1447,7 @@ function clearSelection() {
   $('selection-actions').hidePopover();
   if (browsedOperation && isCurrentLocation(browsedOperation) && browsedOperation.locationId) browsedOperation = null;
   resetLocationSelection();
-  selection = null;sceneSelections=[];
+  selection = null;sceneSelections=[];treeViewers?.clearObjectSelection();
   $('location-properties').hidden = $('location-batch-form').hidden = true;
   viewport?.select(null);
   $('asset-properties').hidden = true;
@@ -1877,7 +1877,7 @@ function showLocationActions(id, event, anchor) {
   if (!selectedIds.has(id)) selectTarget(id);
   const count = selectedIds.size;
   const actions = [
-    ['Go to Location', 'go-to-location'], ['Copy', 'location-copy'], ['Cut', 'location-cut'],
+    ['Go to Location', 'go-to-location'], ['Rename', 'operation-rename-tree'], ['Copy', 'location-copy'], ['Cut', 'location-cut'],
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
@@ -1900,6 +1900,7 @@ function showSelectionActions(target, event) {
   else if(target.reference){project.pickReference=target.reference;renderPickReference();persist();}
   const actions = [];
   if(sceneSelections.length>1){
+    if(!commandRegistry?.state('object-move-folder')?.disabled)actions.push(['Move to Object Group',()=>commandRegistry?.execute('object-move-folder')]);
     for(const [label,id] of [['Fit Selection','viewport-fit-selection'],['Blank Selected','viewer-blank'],['Display Selected','viewer-display'],['Display Only','viewer-display-only'],['Toggle Display','viewer-toggle-display'],['Clear Selection','viewer-clear-selection']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
     if(actions.length)showCommandMenu(sceneSelections.length+' objects selected',actions,event,anchor);return;
   }
@@ -1921,7 +1922,7 @@ function showSelectionActions(target, event) {
       renderObjects();
     }]);
   }
-  for(const [label,id] of [['Blank (view only)','viewer-blank'],['Display (view only)','viewer-display'],['Display Only','viewer-display-only']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
+  for(const [label,id] of [['Rename','object-rename'],['Move to Object Group','object-move-folder'],['Blank (view only)','viewer-blank'],['Display (view only)','viewer-display'],['Display Only','viewer-display-only']])if(!commandRegistry?.state(id)?.disabled)actions.push([label,()=>commandRegistry?.execute(id)]);
   if (actions.length) showCommandMenu($('selection-properties').textContent, actions, event, anchor);
 }
 
@@ -2772,7 +2773,7 @@ commandRegistry=new CommandRegistry({
 });
 commandWorkspace=mountCommandWorkspace(commandRegistry);
 viewerWorkspace=new ViewerWorkspace({registry:commandRegistry,getViewport:()=>viewport,getSelection:selectedViewerTargets,onSelect:handleViewerBox,onClear:clearSelection,onChange:()=>{updateSelectionCommands();redrawPath();renderObjects();}});
-treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getViewport:()=>viewport,getRobots:studyRobots,robotId,modelFor,robotName:robotDisplayName,getActive:()=>({robotId:robotId(motion),pathId:activePath.id,locationIds:selectedIds}),getBrowsed:()=>browsedOperation,selectedObject:isSceneSelected,selectObjects:selectSceneTargets,browseOperation:browseTreeOperation,activateOperation:activateTreeOperation,renameOperation:renameTreeOperation,reorderLocations:reorderOperationLocations,visibility:setObjectVisibility,objectMenu:showSelectionActions,locationMenu:showLocationActions,showMenu:showCommandMenu,verification:verifiedPath,verificationBadge,categoryName:key=>EQUIPMENT_CATEGORIES[key]??'Equipment',persist,toast,onRenameObject:(target,name)=>{
+treeViewers=new TreeViewers({registry:commandRegistry,getStudy:()=>project,getViewport:()=>viewport,getRobots:studyRobots,robotId,modelFor,robotName:robotDisplayName,getActive:()=>({robotId:robotId(motion),pathId:activePath.id,locationIds:selectedIds}),getBrowsed:()=>browsedOperation,getObjectSelection:()=>sceneSelections,selectedObject:isSceneSelected,selectObjects:selectSceneTargets,clearScene:clearSelection,clearBrowse:()=>{browsedOperation=null;renderOperations();},browseOperation:browseTreeOperation,activateOperation:activateTreeOperation,renameOperation:renameTreeOperation,reorderLocations:reorderOperationLocations,visibility:setObjectVisibility,objectMenu:showSelectionActions,locationMenu:showLocationActions,showMenu:showCommandMenu,verification:verifiedPath,verificationBadge,categoryName:key=>EQUIPMENT_CATEGORIES[key]??'Equipment',persist,toast,onRenameObject:(target,name)=>{
  if(target.kind==='robot'){const robot=robotFor(target.id);if(!robot||robot===project||target.link!==undefined)throw Error('Only library robot instances can be renamed.');robot.name=name;}
  else {const asset=project.geometry.find(a=>a.id===target.id);if(!asset||target.path)throw Error('Only imported object roots can be renamed.');asset.name=name;}
  if(sceneSelections.length===1&&isSceneSelected(target)){
