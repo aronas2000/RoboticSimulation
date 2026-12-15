@@ -18,12 +18,12 @@ export class EngineeringWorkspace{
   text('context-robot',c.robotName||'No active robot');text('context-current',c.currentOperationName||'No current operation');
   text('context-selection',c.selection.kind==='locations'?c.selection.locationIds.length+' location(s)':c.selection.kind==='objects'?c.selection.objects.length+' object(s)':'No selection');
   text('context-frame',[c.toolName,c.baseName].filter(Boolean).join(' · ')||'WORLD');
-  text('context-play',s.playing?'Pause':'Play');text('context-clock',s.time.toFixed(2)+' / '+s.duration.toFixed(2)+' s');
+  text('context-play',s.playing?'Pause':'Play');const play=$('context-play'),label=s.playing?'Pause simulation':'Play simulation';if(play.getAttribute('aria-label')!==label)play.setAttribute('aria-label',label);text('context-clock',s.time.toFixed(2)+' / '+s.duration.toFixed(2)+' s');
   text('context-simulation-name',s.name||'No simulation');text('context-guard',s.guard||s.phase);
   const blocked=!c.workspace||c.busy;
   for(const id of ['context-play','context-prev','context-next','context-timeline'])disable(id,blocked||!s.available);
   disable('context-stop',blocked||(!s.available&&!s.previewing&&!s.playing));disable('context-current',blocked||!c.currentOperation);disable('context-selection',blocked||c.selection.kind==='none');
-  disable('context-build',blocked||s.scope!=='sequence');disable('context-scope',blocked);disable('context-rate',blocked);
+  disable('context-build',blocked||s.scope!=='sequence'||!s.canBuild);disable('context-scope',blocked);disable('context-rate',blocked);
   if($('context-scope').value!==s.scope)$('context-scope').value=s.scope;
   if(Number($('context-rate').value)!==s.rate)$('context-rate').value=String(s.rate);
   number('context-timeline','min',s.start);number('context-timeline','max',s.end>s.start?s.end:s.start+1);number('context-timeline','value',s.time);

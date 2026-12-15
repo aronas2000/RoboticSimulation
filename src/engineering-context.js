@@ -21,7 +21,7 @@ export class EngineeringContext{
 export class SimulationRouter{
  constructor(engines,{onChange=()=>{},canControl=()=>true}={}){this.engines=engines;this.scope='operation';this.rate=1;this.onChange=onChange;this.canControl=canControl;}
  snapshot(){const r=this.engines[this.scope].read(),duration=Math.max(0,finite(r.duration)),start=clamp(finite(r.start),0,duration),end=clamp(finite(r.end,duration),start,duration);
- return {scope:this.scope,rate:this.rate,available:!!r.available&&end>start,playing:!!r.playing,previewing:!!r.previewing,duration,start,end,time:clamp(finite(r.time),start,end),name:r.name??'',targetId:r.targetId??null,phase:r.phase??'idle',guard:r.guard??''};}
+ return {scope:this.scope,rate:this.rate,available:!!r.available&&end>start,playing:!!r.playing,previewing:!!r.previewing,canBuild:!!r.canBuild,duration,start,end,time:clamp(finite(r.time),start,end),name:r.name??'',targetId:r.targetId??null,phase:r.phase??'idle',guard:r.guard??''};}
  select(scope){if(!Object.hasOwn(this.engines,scope))throw Error('Unknown simulation scope.');if(scope===this.scope)return;this.engines[this.scope].stop();this.scope=scope;this.onChange();}
  reset(){this.engines[this.scope].stop();this.scope='operation';this.onChange();}
  setRate(value){this.rate=normalizeRate(value);for(const e of Object.values(this.engines))e.setRate?.(this.rate);this.onChange();}
