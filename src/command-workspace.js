@@ -1,4 +1,4 @@
-import {COMMANDS,RIBBON_TABS,COMMAND_BY_ID,FIXED_PINS,normalizePins,searchCommands} from './command-catalog.js';
+import {COMMANDS,RIBBON_TABS,COMMAND_BY_ID,FIXED_PINS,MAX_PINS,normalizePins,searchCommands} from './command-catalog.js';
 
 const STORAGE='taelox.quick-access.v1',TAB_STORAGE='taelox.ribbon-tab.v1';
 const $=id=>document.getElementById(id);
@@ -23,6 +23,8 @@ export class CommandRegistry{
   for(const def of COMMANDS){
    const control=$(def.id);if(!control)throw Error('Missing command control: '+def.id);
    this.targets.set(def.id,control);
+   // Direct clicks on original controls share the same execution gate.
+   control.addEventListener('click',event=>{if(this.state(def.id)?.disabled){event.preventDefault();event.stopImmediatePropagation();}},true);
    for(const id of def.aliases){
     const alias=$(id);if(!alias)throw Error('Missing command alias: '+id);
     // The command's canonical control remains the single execution target.
@@ -35,10 +37,8 @@ export class CommandRegistry{
  execute(id){
   const def=COMMAND_BY_ID.get(id),control=this.targets.get(id),state=this.state(id);
   if(!state||state.disabled)return false;
-  if(def.kind==='toggle'){
-   // Preserve the existing native checkbox change handler.
-   control.click();
-  }else control.click();
+  // Native click preserves existing checkbox change handlers and user activation.
+  control.click();
   this.refresh();return true;
  }
  register(id,button,{iconOnly=false,showPressed=true}={}){
@@ -58,7 +58,7 @@ export class CommandRegistry{
   if(button.title!==state.title)button.title=state.title;
   if(button.getAttribute('aria-label')!==state.label)button.setAttribute('aria-label',state.label);
   if(entry.showPressed&&(def.kind==='toggle'||this.targets.get(def.id)?.hasAttribute('aria-pressed')))button.setAttribute('aria-pressed',String(state.checked));
-  if(def.dynamic==='aria'&&def.id==='play')button.querySelector('use')?.setAttribute('href',state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play');
+  if(def.dynamic==='aria'&&def.id==='play'){const use=button.querySelector('use'),href=state.label.toLowerCase().includes('pause')?'#i-pause':'#i-play';if(use?.getAttribute('href')!==href)use?.setAttribute('href',href);}
  }
  refresh(){
   const ctx=this.context();
@@ -100,13 +100,13 @@ export function mountCommandWorkspace(registry){
  function renderPinMenu(){
   pinList.replaceChildren();
   for(const def of COMMANDS.filter(def=>!FIXED_PINS.includes(def.id))){
-   const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=pins.includes(def.id);input.disabled=!input.checked&&pins.length>=5;
+   const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=pins.includes(def.id);input.disabled=!input.checked&&pins.length>=MAX_PINS;
    input.onchange=()=>{pins=normalizePins(input.checked?[...pins,def.id]:pins.filter(id=>id!==def.id));write(STORAGE,pins);renderPins();renderPinMenu();pinList.querySelector('[data-pin="'+def.id+'"]')?.focus();};
    input.dataset.pin=def.id;label.append(input,document.createTextNode(def.label));pinList.append(label);
   }
  }
  $('quick-access-reset').onclick=()=>{pins=normalizePins(null);write(STORAGE,pins);renderPins();renderPinMenu();};
- $('quick-access-customize').onclick=()=>{if(pinMenu.matches(':popover-open'))pinMenu.hidePopover();else{renderPinMenu();pinMenu.showPopover();}};
+ pinMenu.addEventListener('beforetoggle',event=>{if(event.newState==='open')renderPinMenu();});
  function closeSearch(){searchPanel.hidden=true;search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');}
  function selectResult(index){
   if(!visibleResults.length){search.removeAttribute('aria-activedescendant');return;}
@@ -115,7 +115,7 @@ export function mountCommandWorkspace(registry){
   search.setAttribute('aria-activedescendant',visibleResults[selected].id);
   visibleResults[selected].scrollIntoView({block:'nearest'});
  }
- function runSearch(id){if(registry.execute(id)){closeSearch();search.value='';}else registry.report?.('Command is unavailable in the current context.');}
+ function runSearch(id){if(registry.state(id)?.disabled){registry.report?.('Command is unavailable in the current context.');return;}closeSearch();search.value='';registry.execute(id);if(!document.querySelector('dialog[open]')&&document.activeElement===search)$('viewport')?.focus();}
  function updateSearch(){
   const matches=searchCommands(search.value);results.replaceChildren();visibleResults=[];
   for(const def of matches.slice(0,30)){
@@ -129,7 +129,7 @@ export function mountCommandWorkspace(registry){
  }
  search.addEventListener('focus',updateSearch);search.addEventListener('input',updateSearch);
  search.addEventListener('keydown',event=>{
-  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeSearch();search.blur();return;}
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeSearch();$('viewport')?.focus();return;}
   if(event.key==='Tab'){closeSearch();return;}
   if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();if(searchPanel.hidden)updateSearch();else selectResult(selected+(event.key==='ArrowDown'?1:-1));return;}
   if(event.key==='Enter'&&visibleResults.length&&!searchPanel.hidden){event.preventDefault();runSearch(visibleResults[selected].dataset.command);}
@@ -138,7 +138,7 @@ export function mountCommandWorkspace(registry){
  $('command-search-button').onclick=()=>{search.focus();updateSearch();};
  function refresh(){
   registry.refresh();
-  if(!searchPanel.hidden)for(const b of visibleResults){const state=registry.state(b.dataset.command);if(b.getAttribute('aria-disabled')!==String(state.disabled))b.setAttribute('aria-disabled',String(state.disabled));}
+  if(!searchPanel.hidden)for(const b of visibleResults){const state=registry.state(b.dataset.command);if(b.getAttribute('aria-disabled')!==String(state.disabled))b.setAttribute('aria-disabled',String(state.disabled));if(b.querySelector('strong').textContent!==state.label)b.querySelector('strong').textContent=state.label;if(b.title!==state.title)b.title=state.title;}
  }
  renderPins();return {refresh,closeSearch,focusSearch:()=>{search.focus();updateSearch();},showTab};
 }

@@ -17,10 +17,49 @@
       <symbol id="i-dock" viewBox="0 0 24 24"><path d="M3 4h18v16H3zm0 6h18M7 7h2m3 0h2m3 0h1"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1"/><path d="M16 5V3H3v13h2"/></symbol>
+      <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 13 13M8 16 21 3"/></symbol>
+      <symbol id="i-paste" viewBox="0 0 24 24"><path d="M8 4H4v17h16V4h-4M8 2h8v5H8zM8 11h8m-8 4h8"/></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/><rect x="8" y="8" width="8" height="8"/></symbol>
+      <symbol id="i-top" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><path d="m4 4 16 16M4 20 20 4"/></symbol>
+      <symbol id="i-front" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14"/><path d="M4 12h16m-8-7v14"/></symbol>
+      <symbol id="i-route" viewBox="0 0 24 24"><circle cx="4" cy="18" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="20" cy="15" r="2"/><path d="m5 16 6-9m2 0 6 6"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/></symbol>
+      <symbol id="i-axes" viewBox="0 0 24 24"><path d="M5 19V3m0 16h16M5 19 17 7M2 6l3-3 3 3m10 10 3 3-3 3M13 7h4v4"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M4 5v14m15-14L7 12l12 7z"/></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M20 5v14M5 5l12 7-12 7z"/></symbol>
+      <symbol id="i-reverse" viewBox="0 0 24 24"><path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="i-collision" viewBox="0 0 24 24"><rect x="3" y="3" width="12" height="12"/><rect x="9" y="9" width="12" height="12"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6z"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     </svg>
 
 <div id="app">
-<header class="title-bar"><span class="taelox-wordmark"><span class="taelox-mark" aria-hidden="true"></span>TAELOX</span><button id="open-project" title="Open study" aria-label="Open study"><svg class="icon"><use href="#i-open"/></svg></button><button id="save-project" title="Save study" aria-label="Save study"><svg class="icon"><use href="#i-save"/></svg></button><input id="project-name" aria-label="Study name" maxlength="64"><span id="save-state" role="status">Browser study</span><button id="help" aria-label="Help">?</button></header>
+<header class="title-bar">
+ <span class="taelox-wordmark"><span class="taelox-mark" aria-hidden="true"></span>TAELOX</span>
+ <div class="quick-access" role="group" aria-label="Quick Access Toolbar">
+  <button id="open-project" title="Open Study (Ctrl+O)" aria-label="Open Study"><svg class="icon"><use href="#i-open"/></svg></button>
+  <button id="save-project" title="Save Study (Ctrl+S)" aria-label="Save Study"><svg class="icon"><use href="#i-save"/></svg></button>
+  <span class="quick-separator" aria-hidden="true"></span><div id="quick-access-pins"></div>
+  <button id="quick-access-customize" title="Customize Quick Access" aria-label="Customize Quick Access" popovertarget="quick-access-menu" type="button"><svg class="icon"><use href="#i-chevron"/></svg></button>
+ </div>
+ <input id="project-name" aria-label="Study name" maxlength="64">
+ <span id="save-state" role="status">Browser study</span>
+ <div id="command-search-shell" class="command-search-shell">
+  <button id="command-search-button" type="button" title="Search commands (Ctrl+Shift+F)" aria-label="Search commands"><svg class="icon"><use href="#i-search"/></svg></button>
+  <input id="command-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search commands" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-controls="command-search-results" aria-expanded="false">
+  <div id="command-search-panel" class="command-search-panel" hidden><div class="command-search-caption">Commands <small>↑ ↓ Navigate · Enter Run · Esc Close</small></div><div id="command-search-results" role="listbox" aria-label="Matching commands"></div></div>
+ </div>
+ <button id="help" aria-label="Help">?</button>
+</header>
+<div id="quick-access-menu" class="quick-access-menu" popover="auto"><header><strong>Customize Quick Access</strong><button id="quick-access-reset" type="button">Reset</button></header><p>Pin up to five commands. Open and Save are always available.</p><div id="quick-access-options"></div></div>
 <section id="welcome-page" class="welcome-page" aria-labelledby="welcome-title">
  <div class="welcome-shell">
   <header class="home-masthead">
@@ -65,8 +104,11 @@
   </section>
  </div>
 </section>
-<div id="workspace" hidden><nav class="ribbon-tabs" role="tablist" aria-label="Ribbon tabs"><button id="ribbon-tab-file" type="button" role="tab" aria-controls="ribbon" data-ribbon="file">File</button><button id="ribbon-tab-home" type="button" role="tab" aria-controls="ribbon" data-ribbon="home" class="active">Home</button><button id="ribbon-tab-view" type="button" role="tab" aria-controls="ribbon" data-ribbon="view">View</button><button id="ribbon-tab-modeling" type="button" role="tab" aria-controls="ribbon" data-ribbon="modeling">Modeling</button><button id="ribbon-tab-robot" type="button" role="tab" aria-controls="ribbon" data-ribbon="robot">Robot</button><button id="ribbon-tab-operation" type="button" role="tab" aria-controls="ribbon" data-ribbon="operation">Operation</button></nav>
-<div class="ribbon" id="ribbon" role="tabpanel">
+<div id="workspace" hidden>
+ <nav id="ribbon-tabs" class="ribbon-tabs" role="tablist" aria-label="Ribbon tabs"></nav>
+ <div class="ribbon" id="ribbon" role="tabpanel"></div>
+ <!-- Stable legacy command targets; visible ribbon controls are registry-backed mirrors. -->
+ <div id="command-targets" hidden>
  <div class="ribbon-group" data-tabs="file home"><div class="ribbon-buttons"><button id="file-new" class="command"><svg><use href="#i-plus"/></svg><span>New Study</span></button><button id="file-open" class="command"><svg><use href="#i-open"/></svg><span>Open Study</span></button><button id="file-save" class="command"><svg><use href="#i-save"/></svg><span>Save</span></button><button id="file-save-as" class="command"><svg><use href="#i-save"/></svg><span>Save As</span></button><button id="file-close" class="command"><svg><use href="#i-reset"/></svg><span>Close Study</span></button></div><small>Study</small></div>
  <div class="ribbon-group" data-tabs="home modeling"><div class="ribbon-buttons"><button id="import-geometry" class="command"><svg><use href="#i-open"/></svg><span>Import JT / geometry</span></button><button id="open-global-libraries" class="command"><svg><use href="#i-robot"/></svg><span>Global Libraries</span></button></div><small>Study &amp; resources</small></div>
  <div class="ribbon-group" data-tabs="home view"><div class="ribbon-buttons"><label class="command toggle"><input id="objects-toggle" type="checkbox" aria-controls="objects-viewer" checked><svg><use href="#i-cube"/></svg><span>Objects viewer</span></label><label class="command toggle"><input id="operations-toggle" type="checkbox" aria-controls="operations-viewer" checked><svg><use href="#i-open"/></svg><span>Operations viewer</span></label><label class="command toggle"><input id="path-toggle" type="checkbox" aria-controls="path-editor" checked><svg><use href="#i-target"/></svg><span>Path editor</span></label></div><small>Viewers</small></div>
@@ -79,7 +121,7 @@
   <button id="compact-ribbon-toggle" type="button" class="command"><svg aria-hidden="true"><use href="#i-dock"/></svg><span>Compact ribbon</span></button>
   <button id="reset-workspace-layout" type="button" class="command"><svg aria-hidden="true"><use href="#i-reset"/></svg><span>Reset layout</span></button>
  </div><small>Workspace</small></div>
- <div class="ribbon-spacer"></div><button id="welcome-button" class="welcome-ribbon-button">Welcome</button>
+ <button id="welcome-button" class="welcome-ribbon-button">Welcome</button>
 </div>
 <input id="geometry-file" type="file" accept=".jt,.glb,.stl" multiple hidden>
 <main class="desktop-grid" id="desktop-grid">
