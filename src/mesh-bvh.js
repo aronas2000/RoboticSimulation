@@ -91,8 +91,9 @@ export function buildMeshBVH(mesh){
  build(0,count);return {mesh,nodes,order};
 }
 export function meshView(tree,matrix){
- if(matrix.length!==16||!matrix.every(Number.isFinite)||matrix[3]!==0||matrix[7]!==0||matrix[11]!==0||matrix[15]!==1)throw Error('Invalid affine mesh transform.');
- return {tree,matrix,boxes:new Map()};
+ if(matrix.length!==16||!matrix.every(Number.isFinite)||Math.abs(matrix[3])>1e-12||Math.abs(matrix[7])>1e-12||Math.abs(matrix[11])>1e-12||Math.abs(matrix[15]-1)>1e-9)throw Error('Invalid affine mesh transform.');
+ const affine=matrix.map(v=>v/matrix[15]);affine[3]=affine[7]=affine[11]=0;affine[15]=1;
+ return {tree,matrix:affine,boxes:new Map()};
 }
 export function queryMeshPair(a,b,thresholdMm,budget){
  const threshold=Math.max(0,thresholdMm)/1000,limit=Math.max(threshold,CONTACT_METRES);
@@ -113,6 +114,7 @@ export function queryMeshPair(a,b,thresholdMm,budget){
     for(const t of bt){
      if(budget.remaining<=0)return result(false);budget.remaining--;
      const d=triangleDistanceSq(at,t);
+     if(!Number.isFinite(d))throw Error('Non-finite world-space triangle distance.');
      if(d<=best){best=d;found=[at,t];if(best<=CONTACT_METRES**2)return result(true);}
     }
    }
