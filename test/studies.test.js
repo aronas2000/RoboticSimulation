@@ -500,3 +500,23 @@ test('collision sets persist, reject dangling identities, and remap on Study dup
  const invalid=structuredClone(opened);invalid.libraryRobots=[];
  assert.equal((await request(path,'PUT',{document:invalid,baseRevision:1})).status,400);
 });
+
+
+test('location acceleration and dwell persist through saves and duplicate Studies',async()=>{
+ const {request}=fixture();
+ const document=upgradeStudyPaths(createKukaStudy());
+ document.paths[0].targets[0].accelerationPct=35;
+ document.paths[0].targets[0].dwellSeconds=1.75;
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const path='/studies/'+created.body.study.id;
+ let opened=(await request(path)).body.document;
+ assert.equal(opened.paths[0].targets[0].accelerationPct,35);
+ assert.equal(opened.paths[0].targets[0].dwellSeconds,1.75);
+ opened.paths[0].targets[0].dwellSeconds=4;
+ assert.equal((await request(path,'PUT',{document:opened,baseRevision:1})).status,200);
+ opened=(await request(path)).body.document;
+ const copy=duplicateStudy(opened,'Timing copy');
+ assert.equal(copy.paths[0].targets[0].dwellSeconds,4);
+ assert.notEqual(copy.paths[0].targets[0].id,opened.paths[0].targets[0].id);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+});

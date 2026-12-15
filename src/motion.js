@@ -1,6 +1,7 @@
 import { definition } from './models.js';
 import { forward, inverse, interpolatePose, poseDistance } from './robot.js';
 import { locationAssignment, toolArgument } from './frames.js';
+import { estimateMotionDuration, timingParameters, smoothProgress } from './timing.js';
 
 export const MAX_LIN_SEGMENT_STEPS = 3000;
 export const MAX_LIN_PROGRAM_STEPS = 30000;
@@ -18,13 +19,13 @@ export function compileProgram(project, {maxSolverSteps=MAX_LIN_PROGRAM_STEPS} =
     const a = forward(previous, tool, model).tcp;
     const b = forward(target.joints, tool, model).tcp;
     let samples;
-    let duration;
+    let poseDelta;
     if (target.motion === 'PTP') {
       samples = [previous, [...target.joints]];
-      // Smoothstep reaches 1.5 times the average rate. Nominal joint limit: 100 deg/s.
-      duration = Math.max(0.2, ...previous.map((q, i) => 1.5 * Math.abs(target.joints[i] - q) / (model.joints[i].velocity * target.speed / 100)));
+      // Geometry is unchanged; estimate a rest-to-rest duration below.
     } else {
       const { distance, angle } = poseDistance(a, b);
+      poseDelta={distance,angle};
       const count = Math.max(2, Math.ceil(distance / 0.008), Math.ceil(angle / 0.025));
       if(!Number.isFinite(count)||count>MAX_LIN_SEGMENT_STEPS||solverSteps+count>maxSolverSteps){
         throw new MotionCompileError('“'+target.name+'”: LIN sampling budget exceeded. Shorten the path or split the move.',{code:'sampling-limit',targetId:target.id,solverSteps});
@@ -43,34 +44,42 @@ export function compileProgram(project, {maxSolverSteps=MAX_LIN_PROGRAM_STEPS} =
         seed = solution.joints;
         samples.push(seed);
       }
-      duration = Math.max(0.2, 1.5 * distance / (target.speed / 1000), 1.5 * angle / (Math.PI / 4));
-      for (let i = 1; i < samples.length; i++) {
-        const jointDelta = Math.max(...samples[i].map((q, j) => Math.abs(q - samples[i - 1][j])));
-        duration = Math.max(duration, 1.5 * jointDelta * count / Math.min(...model.joints.map(j=>j.velocity)));
-      }
+      // The solved knots remain the same for verification and collision scans.
     }
-    segments.push({ targetId: target.id, start: time, duration, samples, motion: target.motion, tool });
+    const {accelerationPct,dwellSeconds}=timingParameters(target);
+    const motionDuration=estimateMotionDuration(target,model,samples,poseDelta);
+    const duration=motionDuration+dwellSeconds;
+    segments.push({ targetId: target.id, start: time, duration, motionDuration, dwellSeconds, accelerationPct, samples, motion: target.motion, tool });
     previous = [...samples.at(-1)];
     time += duration;
   }
   return { segments, duration: time, model, startJoints: [...project.startJoints], solverSteps };
 }
 
+export function sampleSegment(segment, time) {
+  const localTime=Math.max(0,Math.min(segment.duration,time-segment.start));
+  const move=segment.motionDuration??segment.duration;
+  const u=Math.max(0,Math.min(1,localTime/move));
+  const t=smoothProgress(u);
+  const count=segment.samples.length-1;
+  const scaled=t*count;
+  const index=Math.min(Math.floor(scaled),count-1);
+  const local=scaled-index;
+  const rate=6*u*(1-u)/move;
+  const joints=segment.samples[index].map((q,j)=>q+(segment.samples[index+1][j]-q)*local);
+  const velocities=segment.samples[index].map((q,j)=>(segment.samples[index+1][j]-q)*count*rate);
+  return {joints,velocities,targetId:segment.targetId,phase:localTime>=move&&segment.dwellSeconds>0?'dwell':'motion',progress:t};
+}
 export function sampleProgram(program, time) {
-  const segment = program.segments.find(s => time < s.start + s.duration) ?? program.segments.at(-1);
-  if (!segment) return { joints: [...program.startJoints], targetId: null };
-  let t = Math.max(0, Math.min(1, (time - segment.start) / segment.duration));
-  t = t * t * (3 - 2 * t);
-  const scaled = t * (segment.samples.length - 1);
-  const index = Math.min(Math.floor(scaled), segment.samples.length - 2);
-  const local = scaled - index;
-  return { joints: segment.samples[index].map((q, j) => q + (segment.samples[index + 1][j] - q) * local), targetId: segment.targetId };
+  const segment=program.segments.find(s=>time<s.start+s.duration)??program.segments.at(-1);
+  if(!segment)return {joints:[...program.startJoints],velocities:program.startJoints.map(()=>0),targetId:null,phase:'idle',progress:0};
+  return sampleSegment(segment,time);
 }
 
 export function traceProgram(program, toolLength) {
   return program.segments.map(segment => {
-    const count = Math.max(12, Math.min(100, Math.ceil(segment.duration * 12)));
+    const count = Math.max(12, Math.min(100, Math.ceil(segment.motionDuration * 12)));
     return Array.from({ length: count + 1 }, (_, i) =>
-      forward(sampleProgram({ ...program, segments: [segment] }, segment.start + segment.duration * i / count).joints, segment.tool ?? toolLength, program.model).position);
+      forward(sampleProgram({ ...program, segments: [segment] }, segment.start + segment.motionDuration * i / count).joints, segment.tool ?? toolLength, program.model).position);
   });
 }
