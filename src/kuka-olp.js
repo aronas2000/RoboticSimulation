@@ -9,7 +9,7 @@ import {programName} from './krl.js';
 import {zipFiles} from './olp-zip.js';
 
 const numeric=value=>(Math.abs(value)<.0000005?0:value).toFixed(6).replace(/0+$/,'').replace(/\.$/,'.0');
-const literal=fields=>'{'+Object.entries(fields).map(([key,value])=>key.toUpperCase()+' '+numeric(value)).join(', ')+'}';
+const literal=fields=>'{'+Object.entries(fields).map(([key,value])=>key.toUpperCase()+' '+(['S','T'].includes(key.toUpperCase())?String(value):numeric(value))).join(', ')+'}';
 const axis=q=>literal(Object.fromEntries(q.map((value,i)=>['A'+(i+1),value])));
 const boolean=value=>value?'TRUE':'FALSE';
 const safeComment=text=>String(text).replace(/[\r\n\t]/g,' ').replace(/[^\x20-\x7e]/g,'_');

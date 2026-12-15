@@ -18,7 +18,6 @@ import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
 import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
 import { prepareCollisionScene, evaluateCollisionPose } from './collision.js';
-import { exportKRL } from './krl.js';
 import { generateOlp, packageOlp, importOlpPair } from './kuka-olp.js';
 import { OLP_PROFILES, defaultOlpSettings, validateOlpSettings, validateOlpLocation, parseOlpActions, formatOlpActions } from './olp-settings.js';
 import { Viewport } from './viewport.js';

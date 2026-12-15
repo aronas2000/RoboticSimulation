@@ -43,7 +43,7 @@ test('profile, mapped frames, manual status/turn, dwell and I/O survive a suppor
  assert.equal(g.report.ready,true);
  assert.match(g.source,/\$TOOL = TOOL_DATA\[4\]/);
  assert.match(g.source,/\$BASE = BASE_DATA\[8\]/);
- assert.match(g.data,/DECL POS P_003 = \{[^\r\n]+S 2\.0, T 18\.0\}/);
+ assert.match(g.data,/DECL POS P_003 = \{[^\r\n]+S 2, T 18\}/);
  assert.match(g.source,/WAIT SEC 1\.5\r\n\$OUT\[3\] = TRUE\r\nWAIT FOR \$IN\[4\] == FALSE/);
  assert.match(g.files['REVIEW.txt'],/TOOL_DATA\[4\] Gripper/);
  const imported=importOlpPair(g.source,g.data,p);
