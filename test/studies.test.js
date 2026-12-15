@@ -520,3 +520,25 @@ test('location acceleration and dwell persist through saves and duplicate Studie
  assert.notEqual(copy.paths[0].targets[0].id,opened.paths[0].targets[0].id);
  assert.equal((await request('/studies','POST',{document:copy})).status,201);
 });
+
+
+test('controller profiles, frame mappings and KRL metadata persist through Study save and duplication',async()=>{
+ const {request}=fixture();
+ const document=upgradeStudyPaths(createKukaStudy());
+ document.olp={profile:'kss-8.7',tools:[{frameId:'default-tool',slot:3}],bases:[{frameId:'robot-base',slot:2}]};
+ document.paths[0].targets[1].olp={approximation:25,actions:[{kind:'out',channel:12,value:true}]};
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const url='/studies/'+created.body.study.id;
+ let opened=(await request(url)).body.document;
+ assert.deepEqual(opened.olp,document.olp);
+ assert.deepEqual(opened.paths[0].targets[1].olp,document.paths[0].targets[1].olp);
+ opened.olp.tools[0].slot=4;
+ assert.equal((await request(url,'PUT',{document:opened,baseRevision:1})).status,200);
+ opened=(await request(url)).body.document;
+ const copy=duplicateStudy(opened,'OLP copy');
+ assert.deepEqual(copy.olp,opened.olp);
+ assert.equal(copy.paths[0].targets[1].olp.actions[0].channel,12);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+ const invalid=structuredClone(opened);invalid.olp.tools[0].frameId='missing';
+ assert.equal((await request(url,'PUT',{document:invalid,baseRevision:2})).status,400);
+});

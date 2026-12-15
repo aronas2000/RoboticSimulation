@@ -4,6 +4,7 @@ import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 import { validatePickReference } from './picking.js';
 import { validateFrameConfig, validateFrameAssignment } from './frames.js';
 import { validateTiming } from './timing.js';
+import { validateOlpSettings, validateOlpLocation } from './olp-settings.js';
 import { validateCollisionSets, remapCollisionSets } from './collision-sets.js';
 
 export const MAX_ROBOT_PATHS = 32;
@@ -48,7 +49,7 @@ function validatePathMotion(input, model, frames) {
     if (!['PTP', 'LIN'].includes(target.motion)) throw new Error('Supported motions are PTP and LIN.');
     const max = target.motion === 'PTP' ? 100 : 2000;
     if (typeof target.speed !== 'number' || !Number.isFinite(target.speed) || target.speed < 1 || target.speed > max) throw new Error(`Invalid speed for ${target.name}.`);
-    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model), ...validateFrameAssignment(target, frames), ...validateTiming(target) };
+    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model), ...validateFrameAssignment(target, frames), ...validateTiming(target), ...validateOlpLocation(target) };
   });
   return { startJoints: validateJoints(input.startJoints, model), targets };
 }
@@ -80,10 +81,12 @@ function validateMotion(input, model, hasPaths) {
   if (hasPaths && (input.targets !== undefined || input.startJoints !== undefined)) throw new Error('Use named paths for Study version 5.');
   if (!hasPaths && input.paths !== undefined) throw new Error('Named paths require Study version 5.');
   const frames=validateFrameConfig(input.frames,model.joints.length>0);
+  const olp=validateOlpSettings(input.olp,frames,model.joints.length>0);
   return {
     toolLength: input.toolLength,
     currentJoints: validateJoints(input.currentJoints, model),
     ...(frames?{frames}:{}),
+    ...(olp?{olp}:{}),
     ...(hasPaths ? { paths: validatePaths(input.paths, model, frames) } : validatePathMotion(input, model, frames)),
   };
 }

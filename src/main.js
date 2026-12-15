@@ -18,7 +18,8 @@ import { verificationFingerprint } from './path-verification.js';
 import { captureCollisionScene } from './collision-scene.js';
 import { collisionSetReference, selectorKey, validateCollisionSets } from './collision-sets.js';
 import { prepareCollisionScene, evaluateCollisionPose } from './collision.js';
-import { exportKRL } from './krl.js';
+import { generateOlp, packageOlp, importOlpPair } from './kuka-olp.js';
+import { OLP_PROFILES, defaultOlpSettings, validateOlpSettings, validateOlpLocation, parseOlpActions, formatOlpActions } from './olp-settings.js';
 import { Viewport } from './viewport.js';
 import { pickIntentLabels } from './picking.js';
 import { frameSettings, frameOptions, frameDefinition, activeAssignment, locationAssignment, toolArgument, baseWorldMatrix, tcpInBase, validateFrameConfig, validateFrameAssignment, upsertFrame, deleteFrame } from './frames.js';
@@ -47,7 +48,7 @@ function motionProject() {
   const robot = activeModel();
   return {
     version: 2, model: robot.id, robot, name: project.name, geometry: motion === project ? project.geometry : [],
-    toolLength: motion.toolLength, currentJoints: motion.currentJoints, ...(motion.frames ? {frames:motion.frames} : {}),
+    toolLength: motion.toolLength, currentJoints: motion.currentJoints, ...(motion.frames ? {frames:motion.frames} : {}), ...(motion.olp?{olp:motion.olp}:{}),
     startJoints: activePath.startJoints, targets: activePath.targets,
   };
 }
@@ -66,6 +67,8 @@ let browsedOperation = null;
 let program;
 let programError = '';
 let exportError = '';
+let olpGenerated=null, olpPreviewMode='src';
+let pendingOlpImport=null, olpImportGeneration=0;
 let traces = [];
 let playing = false;
 let playbackRange=null,simulationPhase='idle';
@@ -476,6 +479,7 @@ function renderLocationProperties() {
   const result=activeVerification();
   const rows=result?targets.map(target=>result.locations.find(row=>row.id===target.id)).filter(Boolean):[];
   $('location-verification').textContent=!rows.length?'Not verified':rows.length===1?verificationLabels[rows[0].status]+(rows[0].issues.length?' · '+rows[0].issues[0].message:''):rows.map(row=>verificationLabels[row.status]).filter((value,index,array)=>array.indexOf(value)===index).join(' / ');
+  $('location-olp-summary').textContent=targets.length===1?(targets[0].olp?[(targets[0].olp.status!==undefined?'S/T '+targets[0].olp.status+'/'+targets[0].olp.turn:''),(targets[0].olp.approximation!==undefined?'Approximation '+targets[0].olp.approximation+(targets[0].motion==='PTP'?'%':' mm'):''),(targets[0].olp.actions?.length?targets[0].olp.actions.length+' I/O instruction(s)':'')].filter(Boolean).join(' · ')||'Exact stop':'Exact stop / no I/O'):'Select one location to edit KRL instructions';
   const timing=targets.map(timingParameters);
   $('location-acceleration').textContent=timing.every(t=>t.accelerationPct===timing[0].accelerationPct)?timing[0].accelerationPct+'%':'Mixed';
   $('location-dwell').textContent=timing.every(t=>t.dwellSeconds===timing[0].dwellSeconds)?fixed(timing[0].dwellSeconds,3)+' s':'Mixed';
@@ -611,13 +615,217 @@ function compile() {
   renderSimulationPanel();
 }
 
-function renderKrlPreview(){
-  exportError='';
-  try{
-    $('krl-preview').textContent=programError?'Export blocked: '+programError:
-      verificationBlocksExport()?'Export blocked: Path Verification contains errors or incomplete checks.':exportKRL(motionProject(),{pathName:activePath.name}).source;
-  }catch(error){exportError=error.message;$('krl-preview').textContent=exportError;}
+function olpAvailable(){
+  return Boolean(activePath.id&&JOINTS.length===6&&JOINTS.every(joint=>joint.type==='revolute'));
 }
+function showOlp(){
+  if($('path-editor').hidden){$('path-toggle').checked=true;$('path-toggle').dispatchEvent(new Event('change'));}
+  switchTab(['targets-tab','code-tab','verification-tab','collision-tab','simulation-tab'],['targets-panel','code-panel','verification-panel','collision-panel','simulation-panel'],1);
+  renderKrlPreview();
+  updateSelectionCommands();
+}
+function olpContextNotes(){
+  const verification=activeVerification();
+  const currentCollision=collisionResult&&collisionResult.fingerprint===collisionFingerprint()?collisionResult.result:null;
+  return [
+    {severity:'warning',code:'kinematic-review',message:verification?'Sampled path verification: '+verificationLabels[verification.status]+'. Review every warning.':'Sampled Path Verification has not been run for these inputs.'},
+    {severity:'warning',code:'collision-review',message:currentCollision?'Sampled collision bounds: '+collisionLabels[currentCollision.status]+(currentCollision.complete?'':' (partial coverage)')+'. These are not exact surface or safety checks.':'No current collision scan. Verify clearance for the actual controller trajectory.'}
+  ];
+}
+function renderOlpSource(){
+  const generated=olpGenerated;
+  for(const mode of ['src','dat','review']){
+    const button=$('olp-preview-'+mode);
+    button.classList.toggle('active',olpPreviewMode===mode);
+    button.setAttribute('aria-pressed',String(olpPreviewMode===mode));
+  }
+  $('krl-preview').textContent=generated?.files?
+    (olpPreviewMode==='src'?generated.source:olpPreviewMode==='dat'?generated.data:generated.files['REVIEW.txt']):
+    (exportError||'No structured KRL program. Select a supported robot and teach locations.');
+}
+function renderKrlPreview(){
+  exportError='';olpGenerated=null;
+  $('olp-owner').textContent=activePath.id?robotName()+' · '+activePath.name:'No active robot operation';
+  const settings=motion.olp??defaultOlpSettings();
+  $('olp-profile-label').textContent=OLP_PROFILES[settings.profile]?.label??'Draft profile';
+  let issues=[];
+  if(!olpAvailable())exportError='Select a six-axis revolute robot and an operation.';
+  else if(!activePath.targets.length)exportError='Teach at least one location.';
+  else if(programError)exportError='Export blocked: '+programError;
+  else if(verificationBlocksExport())exportError='Export blocked: Path Verification contains errors or incomplete checks.';
+  else {
+    try{
+      olpGenerated=generateOlp(motionProject(),{pathName:activePath.name,compiled:program});
+      issues=olpGenerated.report.issues;
+      if(!olpGenerated.report.ready)exportError='Resolve offline OLP errors before exporting.';
+      else{
+        const notes=olpContextNotes();
+        issues=[...issues,...notes];
+        olpGenerated.report.issues=issues;
+        olpGenerated.files['REVIEW.txt']+='\r\nTAELOX ANALYSIS STATUS\r\n'+notes.map(item=>item.message).join('\r\n')+'\r\n';
+      }
+    }catch(error){exportError=error.message;}
+  }
+  if(exportError&&!issues.some(item=>item.severity==='error'))issues.push({severity:'error',message:exportError});
+  const errors=issues.filter(item=>item.severity==='error').length,warnings=issues.filter(item=>item.severity==='warning').length;
+  $('olp-summary').textContent=errors?errors+' blocking finding(s) · '+warnings+' review warning(s)':warnings+' review warning(s) · Draft subset checks passed';
+  $('olp-summary').dataset.state=errors?'error':warnings?'warning':'unchecked';
+  $('olp-issues').innerHTML=issues.map(item=>{
+    const target=activePath.targets.find(target=>target.id===item.targetId);
+    return '<li data-state="'+escape(item.severity)+'"><strong>'+escape(item.severity.toUpperCase())+'</strong> '+
+      (target?'<button type="button" class="verification-locate" data-olp-target="'+escape(target.id)+'">'+escape(target.name)+'</button> · ':'')+escape(item.message)+'</li>';
+  }).join('');
+  renderOlpSource();
+  updateOlpCommands();
+}
+function updateOlpCommands(){
+  const available=olpAvailable(),ready=Boolean(olpGenerated?.files&&olpGenerated.report.ready&&!exportError&&!verificationJob);
+  $('open-olp').disabled=!available;
+  $('olp-settings').disabled=!available;
+  $('olp-import').disabled=!available||motion.paths.length>=MAX_ROBOT_PATHS||remainingCapacity()<1;
+  $('location-olp').disabled=!available||selectedIds.size!==1;
+  $('olp-download-src').disabled=$('olp-download-dat').disabled=$('olp-download-zip').disabled=!ready;
+  $('export-krl').disabled=!ready;
+}
+function downloadOlp(kind){
+  if(!olpGenerated?.files||!olpGenerated.report.ready||exportError||verificationJob)return;
+  const name=olpGenerated.name;
+  if(kind==='zip'){
+    download(name+'_DRAFT.zip',packageOlp(olpGenerated),'application/zip');
+    toast('Draft SRC/DAT package exported with review checklist.');
+  }else{
+    const filename=name+'.'+kind;
+    download(filename,olpGenerated.files[filename],'text/plain');
+    toast('Draft '+kind.toUpperCase()+' exported. Keep the paired file with it.');
+  }
+}
+for(const mode of ['src','dat','review'])$('olp-preview-'+mode).onclick=()=>{olpPreviewMode=mode;renderOlpSource();};
+for(const mode of ['src','dat','zip'])$('olp-download-'+mode).onclick=()=>downloadOlp(mode);
+$('open-olp').onclick=showOlp;
+$('olp-verify').onclick=()=>{renderKrlPreview();updateSelectionCommands();};
+$('olp-issues').onclick=event=>{
+  const id=event.target.closest('[data-olp-target]')?.dataset.olpTarget;
+  if(id)selectTarget(id,true);
+};
+
+function openOlpSettings(){
+  if(!olpAvailable())return;
+  stop();
+  const settings=motion.olp??defaultOlpSettings();
+  $('olp-settings-owner').textContent=robotName();
+  $('olp-profile').replaceChildren(...Object.entries(OLP_PROFILES).map(([id,profile])=>new Option(profile.label,id)));
+  $('olp-profile').value=settings.profile;
+  for(const kind of ['tool','base']){
+    const mappings=settings[kind==='tool'?'tools':'bases'];
+    const table=$('olp-map-'+kind);
+    table.replaceChildren(...frameOptions(motion,kind).map(frame=>{
+      const tr=document.createElement('tr'),name=document.createElement('td'),slot=document.createElement('td'),select=document.createElement('select');
+      name.textContent=frame.name;
+      select.dataset.frameId=frame.id;select.setAttribute('aria-label',frame.name+' controller slot');
+      select.replaceChildren(new Option('Inline frame',''),...Array.from({length:16},(_,i)=>new Option(String(i+1),String(i+1))));
+      select.value=String(mappings.find(mapping=>mapping.frameId===frame.id)?.slot??'');
+      slot.append(select);tr.append(name,slot);return tr;
+    }));
+  }
+  $('olp-settings-error').hidden=true;
+  $('olp-settings-dialog').showModal();
+}
+$('olp-settings').onclick=openOlpSettings;
+$('olp-settings-close').onclick=()=>$('olp-settings-dialog').close();
+$('olp-settings-form').onsubmit=event=>{
+  event.preventDefault();
+  const mappings=kind=>[...$('olp-map-'+kind).querySelectorAll('select')].filter(select=>select.value!=='').map(select=>({frameId:select.dataset.frameId,slot:Number(select.value)}));
+  try{
+    const next=validateOlpSettings({profile:$('olp-profile').value,tools:mappings('tool'),bases:mappings('base')},motion.frames);
+    pathEdit('Set KUKA controller profile and mappings',()=>{motion.olp=next;});
+    $('olp-settings-dialog').close();
+  }catch(error){$('olp-settings-error').textContent=error.message;$('olp-settings-error').hidden=false;}
+};
+
+function openLocationOlp(){
+  const target=selectedIds.size===1&&selectedTarget();
+  if(!target||!olpAvailable())return;
+  stop();
+  const params=target.olp??{};
+  $('location-olp-owner').textContent=target.name+' · '+target.motion;
+  $('olp-status-value').value=params.status??'';
+  $('olp-turn-value').value=params.turn??'';
+  $('olp-approximation-value').value=params.approximation??'';
+  $('olp-approximation-value').max=target.motion==='PTP'?100:1000;
+  $('olp-approximation-label').textContent=target.motion==='PTP'?'Approximation % (C_PTP)':'Approximation mm (C_DIS)';
+  $('olp-actions').value=formatOlpActions(params.actions);
+  $('location-olp-error').hidden=true;
+  $('location-olp-dialog').showModal();
+}
+$('location-olp').onclick=openLocationOlp;
+$('location-olp-close').onclick=()=>$('location-olp-dialog').close();
+$('location-olp-form').onsubmit=event=>{
+  event.preventDefault();
+  const target=selectedIds.size===1&&selectedTarget();
+  if(!target)return;
+  const value=id=>$(id).value.trim()===''?undefined:Number($(id).value);
+  try{
+    const params={status:value('olp-status-value'),turn:value('olp-turn-value'),approximation:value('olp-approximation-value')};
+    const actions=parseOlpActions($('olp-actions').value);
+    if(actions.length)params.actions=actions;
+    const validated=validateOlpLocation({...target,olp:params});
+    pathEdit('Edit location KRL instructions',()=>{if(validated.olp)target.olp=validated.olp;else delete target.olp;});
+    $('location-olp-dialog').close();
+  }catch(error){$('location-olp-error').textContent=error.message;$('location-olp-error').hidden=false;}
+};
+
+function olpImportContext(){
+  return JSON.stringify([robotId(motion),activeModel(),motion.toolLength,motion.frames??null,motion.olp??null]);
+}
+function clearOlpImport(){
+  olpImportGeneration++;pendingOlpImport=null;
+  $('olp-import-commit').disabled=true;
+  $('olp-import-review').textContent='Select a supported .src and .dat pair, then validate.';
+}
+$('olp-import').onclick=()=>{
+  if($('olp-import').disabled)return;
+  stop();clearOlpImport();
+  $('olp-import-src').value=$('olp-import-dat').value='';
+  $('olp-import-name').value='';
+  $('olp-import-dialog').showModal();
+};
+$('olp-import-close').onclick=()=>$('olp-import-dialog').close();
+$('olp-import-dialog').addEventListener('close',clearOlpImport);
+for(const id of ['olp-import-src','olp-import-dat'])$(id).onchange=clearOlpImport;
+$('olp-import-validate').onclick=async()=>{
+  clearOlpImport();
+  const ticket=olpImportGeneration,context=olpImportContext();
+  const src=$('olp-import-src').files[0],dat=$('olp-import-dat').files[0];
+  try{
+    if(!src||!dat||src.size>2_000_000||dat.size>2_000_000)throw Error('Choose a SRC and DAT file (up to 2 MB each).');
+    const [source,data]=await Promise.all([src.text(),dat.text()]);
+    if(ticket!==olpImportGeneration||!$('olp-import-dialog').open||context!==olpImportContext())return;
+    const imported=importOlpPair(source,data,motionProject());
+    if(imported.targets.length>remainingCapacity())throw Error('Not enough remaining robot location capacity.');
+    pendingOlpImport={context,imported};
+    $('olp-import-name').value=imported.name.slice(0,64);
+    $('olp-import-review').textContent=imported.targets.length+' location(s) parsed. A new operation will be created; existing operations will not be overwritten.\n'+
+      'Cartesian joints were resolved from preceding poses; Status/Turn values are retained but not applied to the IK solver.\n'+
+      imported.report.issues.map(item=>item.severity.toUpperCase()+': '+item.message).join('\n');
+    $('olp-import-commit').disabled=false;
+  }catch(error){
+    if(ticket===olpImportGeneration)$('olp-import-review').textContent='Import rejected: '+error.message;
+  }
+};
+$('olp-import-commit').onclick=()=>{
+  if(!pendingOlpImport||pendingOlpImport.context!==olpImportContext()||motion.paths.length>=MAX_ROBOT_PATHS)return clearOlpImport();
+  const {imported}=pendingOlpImport,name=$('olp-import-name').value.trim();
+  if(!name||name.length>64||motion.paths.some(path=>path.name.toLowerCase()===name.toLowerCase())){
+    $('olp-import-review').textContent='Enter a unique operation name (1–64 characters).';return;
+  }
+  if(imported.targets.length>remainingCapacity())return clearOlpImport();
+  pathEdit('Import KRL operation',()=>{
+    const path=createRobotPath(name,imported.startJoints);path.targets=imported.targets;
+    motion.paths.push(path);selectRobot(motion,undefined,path.id);
+  });
+  $('olp-import-dialog').close();
+  showOlp();toast('KRL imported as a new draft operation. Review and verify the reconstructed path.');
+};
 
 function changed() {
   compile();
@@ -686,8 +894,8 @@ function updateSelectionCommands() {
   $('reset-playback').disabled = !activePath.id;
   $('set-start').disabled = robotCommandUnavailable;
   $('update-target').disabled = robotCommandUnavailable || selectedIds.size !== 1;
-  $('export-krl').disabled = robotCommandUnavailable || Boolean(programError || exportError) || verificationBlocksExport() || Boolean(verificationJob) || !activePath.targets.length;
-  $('export-krl').title=verificationBlocksExport()?'Resolve verification errors and incomplete checks before exporting.':'Export draft KRL (controller verification required)';
+  updateOlpCommands();
+  $('export-krl').title=verificationBlocksExport()?'Resolve verification errors and incomplete checks before exporting.':'Export draft SRC/DAT ZIP (controller verification required)';
   $('verify-path').disabled=$('run-verification').disabled=!activePath.id||!activePath.targets.length||Boolean(verificationJob);
   updateCollisionCommands();
   updateSimulationCommands();
@@ -727,11 +935,11 @@ $('joint-inputs').addEventListener('input',jointInput);$('joint-inputs').addEven
 $('joints-tab').addEventListener('click', () => switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 0));
 $('tcp-tab').addEventListener('click', () => { renderLive(); switchTab(['joints-tab', 'tcp-tab'], ['joints-control', 'tcp-control'], 1); });
 $('targets-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 0));
-$('code-tab').addEventListener('click', () => switchTab(['targets-tab', 'code-tab', 'verification-tab','collision-tab','simulation-tab'], ['targets-panel', 'code-panel', 'verification-panel','collision-panel','simulation-panel'], 1));
+$('code-tab').addEventListener('click',showOlp);
 $('home').addEventListener('click', () => { stop(); setJoints(HOME); });
 $('set-start').addEventListener('click', () => { pathEdit('Set program start', () => { activePath.startJoints = [...motion.currentJoints]; }); toast('Program start set to the current joint position.'); });
 function pathSnapshot() {
-  return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths), frames: structuredClone(motion.frames), toolLength: motion.toolLength,
+  return { robotId: robotId(motion), pathId: activePath.id, paths: structuredClone(motion.paths), frames: structuredClone(motion.frames), olp: structuredClone(motion.olp), toolLength: motion.toolLength,
     selectedIds: [...selectedIds], primary: selectedId, anchor: selectionAnchor };
 }
 
@@ -752,6 +960,7 @@ function restorePathSnapshot(state) {
   robot.paths = state.paths;
   robot.toolLength=state.toolLength;
   if(state.frames)robot.frames=state.frames;else delete robot.frames;
+  if(state.olp)robot.olp=state.olp;else delete robot.olp;
   selectRobot(robot, undefined, state.pathId);
   applyLocationSelection(state.selectedIds, state.primary, state.anchor);
   changed();
@@ -796,6 +1005,7 @@ function updatePathCommands() {
   $('location-reverse').disabled = count < 2;
   $('location-insert-before').disabled = $('location-insert-after').disabled = !count || capacity < 1;
   $('location-offset').disabled = !count;
+  $('location-olp').disabled = !olpAvailable()||count!==1;
   $('path-undo').disabled = !history.undoLabel;
   $('path-redo').disabled = !history.redoLabel;
   $('path-undo').title = history.undoLabel ? 'Undo ' + history.undoLabel + ' (Ctrl+Z)' : 'Undo (Ctrl+Z)';
@@ -937,8 +1147,9 @@ $('targets-body').addEventListener('change', event => {
     pathEdit('Rename location', () => { target.name = input.value.trim().slice(0, 64); });
   } else if (input.classList.contains('motion-select')) {
     pathEdit('Change location motion', () => {
-      target.motion = input.value;
-      target.speed = target.motion === 'PTP' ? 30 : 150;
+      const updated=batchLocations([target],[target.id],{motion:input.value})[0];
+      target.motion=updated.motion;target.speed=updated.speed;
+      if(updated.olp)target.olp=updated.olp;else delete target.olp;
     });
   } else if (input.classList.contains('target-speed')) {
     const value = Number(input.value);
@@ -1037,13 +1248,7 @@ $('project-name').addEventListener('change', event => {
   event.target.value = project.name;
   changed();
 });
-$('export-krl').addEventListener('click', () => {
-  if (programError || !activePath.targets.length || verificationBlocksExport() || verificationJob) return;
-  if (exportError) return;
-  const file = exportKRL(motionProject(), { pathName: activePath.name });
-  download(file.filename, file.source, 'text/plain');
-  toast('Draft KRL exported.');
-});
+$('export-krl').addEventListener('click',()=>downloadOlp('zip'));
 for (const id of ['help']) $(id).addEventListener('click', () => { stop(); $('about-dialog').showModal(); });
 function setView(name) {
   $('viewport-view').value = name;
@@ -1432,7 +1637,7 @@ async function applyMechanism(model) {
  }
  const oldMechanismId=project.mechanismId;
  dropPickReference('robot', oldMechanismId);
- project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();delete project.frames;
+ project.robot=model;project.model=model.id;project.mechanismId=crypto.randomUUID();delete project.frames;delete project.olp;
  motion=project;
  motion.currentJoints = [...model.home];
  activePaths.delete(oldMechanismId);
@@ -1670,7 +1875,7 @@ function showLocationActions(id, event, anchor) {
     ['Paste', 'location-paste'], ['Duplicate', 'location-duplicate'], ['Delete', 'delete-target'],
     ['Move up', 'target-up'], ['Move down', 'target-down'], ['Reverse selected order', 'location-reverse'],
     ['Insert before (current pose)', 'location-insert-before'], ['Insert after (current pose)', 'location-insert-after'],
-    ['Offset selected locations', 'location-offset'], ['Verify current path', 'verify-path'],
+    ['Offset selected locations', 'location-offset'], ['KRL location instructions','location-olp'], ['Verify current path', 'verify-path'],
   ].filter(([, command]) => !$(command).disabled).map(([label, command]) => [label, () => $(command).click()]);
   if (actions.length) showCommandMenu(count === 1 ? selectedTarget()?.name : count + ' locations', actions, event, anchor);
 }
@@ -1912,6 +2117,7 @@ function showCollisionPanel(){
 function refreshCollisionUI(){
   renderCollisionPanel();renderRows();redrawPath();
   $('verification-collision-summary').textContent=collisionSummary();
+  renderKrlPreview();
 }
 function runCollisionPath(reveal=true){
   if(reveal)showCollisionPanel();
