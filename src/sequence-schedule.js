@@ -3,7 +3,9 @@ import {activeAssignment,toolArgument} from './frames.js';
 import {MAX_SEQUENCE_SECONDS,ownerKey,laneKey,sequenceGraph,SequenceError} from './sequence-model.js';
 export const MAX_SEQUENCE_SOLVER_STEPS=30000,MAX_SEQUENCE_SEGMENTS=5000;
 const EPS=1e-6;
-const sameJoints=(a,b)=>a.length===b.length&&a.every((q,i)=>Math.abs(q-b[i])<=EPS);
+// Match the solved LIN endpoint, allowing only small per-axis solver roundoff.
+export const SEQUENCE_JOINT_TOLERANCE=.05; // degrees or mm
+const sameJoints=(a,b)=>a.length===b.length&&a.every((q,i)=>Math.abs(q-b[i])<=SEQUENCE_JOINT_TOLERANCE);
 const lastPose=program=>program.segments.at(-1)?.samples.at(-1)??program.startJoints;
 const lastTool=program=>program.segments.at(-1)?.tool??program.initialTool;
 // The inputs contain only explicitly referenced paths and robot definitions.

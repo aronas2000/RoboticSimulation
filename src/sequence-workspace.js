@@ -1,4 +1,4 @@
-import {emptySequence,validateSequence,MAX_SEQUENCE_STEPS,MAX_SEQUENCE_DEPS,ownerKey,laneKey,removeStep,moveStep} from './sequence-model.js';
+import {emptySequence,validateSequence,MAX_SEQUENCE_STEPS,ownerKey,removeStep,moveStep} from './sequence-model.js';
 import {sampleSequence,sequenceStepTime} from './sequence-schedule.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
@@ -32,7 +32,7 @@ export class SequenceWorkspace{
   $('sequence-step-kind').onchange=()=>this.refreshForm(true);
   $('sequence-step-robot').onchange=()=>this.refreshForm(true);
   $('sequence-step-form').onsubmit=e=>{e.preventDefault();this.saveForm();};
-  $('sequence-step-dialog').addEventListener('close',()=>{this.editId=null;});
+  $('sequence-step-dialog').addEventListener('close',()=>{if(!$('sequence-step-dialog').open)this.editId=null;});
   document.addEventListener('pointerdown',e=>{
    if(this.previewing&&!e.target.closest('#sequence-editor,#viewport,[data-command="sequence-play"],[data-command="sequence-stop"]'))this.stopPreview();
   },true);
@@ -74,9 +74,16 @@ export class SequenceWorkspace{
   this.invalidate();
   if(!this.step())this.selected=null;
   const seq=this.sequence,ops=this.getOperations(),robots=this.getRobots();
-  const key=JSON.stringify([seq,ops.map(o=>[o.robotId,o.pathId,o.robotName,o.path.name]),robots,this.selected,this.plan?.entries.map(e=>[e.id,e.start,e.end,e.critical]),this.error?.stepIds,this.zoom]);
+  const key=JSON.stringify([seq,ops.map(o=>[o.robotId,o.pathId,o.robotName,o.path.name]),robots,this.plan?.entries.map(e=>[e.id,e.start,e.end,e.critical]),this.error?.stepIds,this.zoom]);
   if(key!==this.viewKey){this.viewKey=key;this.renderTable(ops,robots);this.renderChart(robots);}
-  this.controls();
+  this.paintSelection();this.controls();
+ }
+ paintSelection(){
+  for(const row of $('sequence-rows').children){
+   const selected=row.dataset.sequenceStep===this.selected;row.classList.toggle('selected',selected);
+   row.querySelector('.sequence-row-select')?.setAttribute('aria-pressed',String(selected));
+  }
+  for(const bar of $('sequence-gantt').querySelectorAll('[data-sequence-bar]'))bar.classList.toggle('selected',bar.dataset.sequenceBar===this.selected);
  }
  change(label,next,selected=this.selected){
   try{
@@ -125,9 +132,9 @@ export class SequenceWorkspace{
   const ops=this.getOperations().filter(o=>o.robotId===robot.value);
   path.replaceChildren(...ops.map(o=>new Option(o.path.name,o.pathId)));
   if(ops.some(o=>o.pathId===before)&&!resetPath)path.value=before;
-  $('sequence-path-field').hidden=!operation;path.required=operation;
-  $('sequence-wait-field').hidden=kind!=='wait';$('sequence-step-seconds').required=kind==='wait';
-  $('sequence-signal-field').hidden=!['signal','await'].includes(kind);$('sequence-step-signal').required=['signal','await'].includes(kind);
+  $('sequence-path-field').hidden=!operation;path.required=operation;path.disabled=!operation;
+  $('sequence-wait-field').hidden=kind!=='wait';$('sequence-step-seconds').required=kind==='wait';$('sequence-step-seconds').disabled=kind!=='wait';
+  $('sequence-signal-field').hidden=!['signal','await'].includes(kind);$('sequence-step-signal').required=['signal','await'].includes(kind);$('sequence-step-signal').disabled=!['signal','await'].includes(kind);
  }
  saveForm(){
   try{
@@ -137,7 +144,7 @@ export class SequenceWorkspace{
    if(kind==='operation')step.pathId=pathId;if(kind==='wait')step.seconds=Number($('sequence-step-seconds').value);if(kind==='signal'||kind==='await')step.signal=$('sequence-step-signal').value.trim();
    const steps=this.editId?this.sequence.steps.map(s=>s.id===this.editId?step:s):[...this.sequence.steps,step];
    const next=validateSequence({version:1,steps},this.getStudy());
-   $('sequence-step-dialog').close();this.change(this.editId?'Edit sequence step':'Add sequence step',next,step.id);
+   const label=this.editId?'Edit sequence step':'Add sequence step';$('sequence-step-dialog').close();this.change(label,next,step.id);
   }catch(error){$('sequence-step-error').textContent=error.message;}
  }
  compile(){
@@ -203,7 +210,7 @@ export class SequenceWorkspace{
     const w=Math.max(2,p.b-p.a);g.append(svg('rect',{x:p.a,y:p.y-10,width:w,height:20,rx:3,fill:e.kind==='wait'?'#788797':color}));
     if(w>42){const text=svg('text',{x:p.a+5,y:p.y+4,class:'sequence-bar-label'});text.textContent=e.name.slice(0,Math.max(1,Math.floor((w-9)/6)));g.append(text);}
    }
-   g.addEventListener('click',()=>this.select(e.id));g.addEventListener('dblclick',()=>{this.select(e.id);this.seek(e.start);});g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.select(e.id);}});chart.append(g);
+   g.addEventListener('click',()=>this.select(e.id));g.addEventListener('dblclick',()=>{this.select(e.id);this.playing=false;this.seek(e.start);});g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.select(e.id);}});chart.append(g);
   }
   const cursor=svg('line',{id:'sequence-cursor',x1:x(this.time),x2:x(this.time),y1:18,y2:height-6,class:'sequence-cursor'});chart.append(cursor);this.chartScale={left,plot,span};
   chart.addEventListener('click',e=>{if(e.target.closest('[data-sequence-bar]'))return;const r=chart.getBoundingClientRect();if(r.width>0){this.playing=false;this.seek((e.clientX-r.left)/r.width*width-left<0?0:((e.clientX-r.left)/r.width*width-left)/plot*span);}});
@@ -233,7 +240,7 @@ export class SequenceWorkspace{
    try{this.beforePreview();this.previewing=true;}catch(error){this.restorePreview();this.status(error.message,true);return;}
   }
   try{
-   this.time=Math.max(0,Math.min(this.plan.duration,time));this.applyPreview(sampleSequence(this.plan,this.time));this.renderProgress();this.controls();
+   this.time=Math.max(0,Math.min(this.plan.duration,time));const state=sampleSequence(this.plan,this.time);this.applyPreview(state);this.renderProgress(state);this.controls();
   }catch(error){this.stopPreview();this.status('Preview failed: '+error.message,true);}
  }
  toggle(){
@@ -242,11 +249,11 @@ export class SequenceWorkspace{
   if(this.previewing){this.playing=true;this.lastTick=performance.now();this.controls();}
  }
  seekBoundary(direction){if(this.plan){this.playing=false;this.seek(sequenceStepTime(this.plan,this.time,direction));}}
- renderProgress(){
+ renderProgress(sample=this.plan?sampleSequence(this.plan,this.time):null){
   $('sequence-timeline').value=this.time;if(document.activeElement!==$('sequence-jump-time'))$('sequence-jump-time').value=fmt(this.time);
   $('sequence-clock').textContent=fmt(this.time)+' / '+fmt(this.plan?.duration??0)+' s';
   const cursor=$('sequence-cursor');if(cursor&&this.chartScale){const {left,plot,span}=this.chartScale,px=left+this.time/span*plot;cursor.setAttribute('x1',px);cursor.setAttribute('x2',px);}
-  const sample=this.plan?sampleSequence(this.plan,this.time):null,active=new Set(sample?.active??[]);
+  const active=new Set(sample?.active??[]);
   for(const row of $('sequence-rows').children)row.classList.toggle('running',this.previewing&&active.has(row.dataset.sequenceStep));
   $('sequence-events').textContent=sample&&this.previewing?'Events: '+(sample.signals.join(', ')||'none'):'Events: —';
  }
@@ -257,7 +264,7 @@ export class SequenceWorkspace{
   if(!this.playing)return;
   const delta=Math.max(0,Math.min(.1,(now-this.lastTick)/1000));this.lastTick=now;
   this.time=Math.min(this.plan.duration,this.time+delta*Number($('sequence-rate').value));
-  try{this.applyPreview(sampleSequence(this.plan,this.time));this.renderProgress();}
+  try{const state=sampleSequence(this.plan,this.time);this.applyPreview(state);this.renderProgress(state);}
   catch(error){this.stopPreview();this.status(error.message,true);return;}
   if(this.time>=this.plan.duration-1e-7){this.playing=false;this.controls();}
  }

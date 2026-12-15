@@ -658,3 +658,24 @@ test('accepted robot and flange-relative equipment placements persist and duplic
  assert.deepEqual(copy.geometry[0].position,saved.geometry[0].position);assert.equal(copy.geometry[0].attachment.robotId,copy.libraryRobots[1].id);
  assert.equal((await request('/studies','POST',{document:copy})).status,201);
 });
+
+test('sequence definitions persist in Study revisions and Save As remaps ownership and dependencies',async()=>{
+ const {request}=fixture(),resource=ROBOT_RESOURCES[0],a=createLibraryRobot(resource,[]),b=createLibraryRobot(resource,[a]);
+ const doc=upgradeStudyPaths({...createBlankStudy('Coordinated cell'),version:4,libraryRobots:[a,b]});
+ const [ra,rb]=doc.libraryRobots;
+ const step=(id,kind,robotId,extra={})=>({id,kind,robotId,name:id,after:[],delay:0,...extra});
+ const created=await request('/studies','POST',{document:doc});assert.equal(created.status,201);
+ const url='/studies/'+created.body.study.id,opened=(await request(url)).body.document;
+ const before=structuredClone(opened.libraryRobots);
+ opened.sequence={version:1,steps:[step('pick','operation',ra.id,{pathId:ra.paths[0].id}),step('ready','signal',ra.id,{signal:'READY'}),step('wait','await',rb.id,{signal:'READY'}),step('place','operation',rb.id,{pathId:rb.paths[0].id,after:['pick']})]};
+ assert.equal((await request(url,'PUT',{document:opened,baseRevision:1})).status,200);
+ const saved=(await request(url)).body.document;
+ assert.deepEqual(saved.sequence,opened.sequence);assert.deepEqual(saved.libraryRobots,before);
+ const copy=duplicateStudy(saved,'Coordinated copy'),[pick,ready,wait,place]=copy.sequence.steps;
+ assert.notEqual(pick.id,'pick');assert.equal(pick.robotId,copy.libraryRobots[0].id);assert.equal(pick.pathId,copy.libraryRobots[0].paths[0].id);
+ assert.equal(place.robotId,copy.libraryRobots[1].id);assert.equal(place.pathId,copy.libraryRobots[1].paths[0].id);assert.deepEqual(place.after,[pick.id]);assert.equal(wait.signal,ready.signal);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+ const dangling=structuredClone(saved);dangling.libraryRobots.shift();assert.equal((await request(url,'PUT',{document:dangling,baseRevision:2})).status,400);
+ const bad=structuredClone(saved);bad.sequence.steps[3].after=['missing'];assert.equal((await request(url,'PUT',{document:bad,baseRevision:2})).status,400);
+ assert.deepEqual((await request(url)).body.document.sequence,saved.sequence);
+});

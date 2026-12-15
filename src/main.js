@@ -3054,7 +3054,7 @@ sequenceWorkspace=new SequenceWorkspace({
  canPreview:sequencePreviewReason,
  beforePreview:()=>{stop();$('robot-center').hidden=true;viewport.cancelPointerGesture?.();viewport.showCollisionWitness(null,null);viewport.setBaseFrames(null);$('viewport').dataset.sequencePreview='true';},
  applyPreview:applySequencePreview,restorePreview:restoreSequencePreview,
- commit:next=>{project.sequence=next;persist();},toast
+ commit:next=>{project.sequence=next;persist();updateSelectionCommands();},toast
 });
 renderRows();renderOperations();renderObjects();
 // Canonical controls retain the original engineering enablement rules. Observe

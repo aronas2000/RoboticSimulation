@@ -110,3 +110,11 @@ test('dock and preview wiring retain canonical controls and avoid mutating autho
  assert.ok(main.includes('sequenceWorkspace?.stopPreview();'));
  assert.match(dock,/sequence:\{title:'Sequence Editor'/);
 });
+
+test('small solved endpoint roundoff is tolerated but larger pose discontinuity is rejected',()=>{
+ const {study,ops}=fixture(),s=seq(study,[operation('one','a','p1'),operation('two','a','p2')]);
+ ops[1].path.startJoints[0]=10.03;
+ assert.doesNotThrow(()=>compileSequence(s,ops,{compile:fakeCompiler}));
+ ops[1].path.startJoints[0]=10.1;
+ assert.throws(()=>compileSequence(s,ops,{compile:fakeCompiler}),e=>e.code==='discontinuity');
+});
