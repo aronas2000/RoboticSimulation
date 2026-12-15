@@ -482,3 +482,21 @@ test('robot-owned frames survive save/reopen and remain independent across insta
  assert.deepEqual(copied.libraryRobots.map(r=>r.frames),opened.libraryRobots.map(r=>r.frames));
  assert.equal((await request('/studies','POST',{document:copied})).status,201);
 });
+
+
+test('collision sets persist, reject dangling identities, and remap on Study duplication',async()=>{
+ const {request}=fixture();
+ const resource=ROBOT_RESOURCES[0],robot=createLibraryRobot(resource,[]);
+ const document=upgradeStudyPaths({...createBlankStudy('Collision cell'),version:4,libraryRobots:[robot]});
+ document.collisionSets=[{id:'self',name:'Self check',enabled:true,ignoreAdjacent:true,clearanceMm:20,groupA:[{kind:'robot',id:robot.id}],groupB:[{kind:'robot',id:robot.id,link:6}]}];
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const path='/studies/'+created.body.study.id,opened=(await request(path)).body.document;
+ assert.deepEqual(opened.collisionSets,document.collisionSets);
+ const copy=duplicateStudy(opened,'Collision copy');
+ assert.notEqual(copy.collisionSets[0].id,opened.collisionSets[0].id);
+ assert.equal(copy.collisionSets[0].groupA[0].id,copy.libraryRobots[0].id);
+ assert.equal(copy.collisionSets[0].groupB[0].link,6);
+ assert.equal((await request('/studies','POST',{document:copy})).status,201);
+ const invalid=structuredClone(opened);invalid.libraryRobots=[];
+ assert.equal((await request(path,'PUT',{document:invalid,baseRevision:1})).status,400);
+});
