@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemo,createKukaStudy,upgradeStudyPaths,validateProject,duplicateStudy} from '../src/project.js';
+import {forward,inverse,matrixFromPose} from '../src/robot.js';
+import {GENERIC} from '../src/models.js';
+import {compileProgram,traceProgram} from '../src/motion.js';
+import {exportKRL} from '../src/krl.js';
+import {activeAssignment,locationAssignment,upsertFrame,deleteFrame,validateFrameConfig,toolArgument,baseWorldMatrix,baseInRobot,tcpInBase,frameMatrix} from '../src/frames.js';
+import {CommandHistory} from '../src/path-editing.js';
+
+const tool={id:'probe',name:'Probe',pose:[20,-10,160,15,0,10]};
+const base={id:'fixture',name:'Fixture',pose:[350,250,100,30,0,0]};
+const withFrames=robot=>{robot.frames=upsertFrame(robot,'tool',tool);robot.frames=upsertFrame(robot,'base',base);return robot;};
+const matrixNear=(a,b)=>assert.ok(a.elements.every((v,i)=>Math.abs(v-b.elements[i])<1e-8));
+test('legacy locations remain independent of active settings; frames survive validation and duplication',()=>{
+ const original=createDemo();assert.deepEqual(validateProject(original),original);
+ const robot=withFrames(upgradeStudyPaths(createKukaStudy()));
+ robot.frames.activeToolId=tool.id;robot.frames.activeBaseId=base.id;
+ assert.deepEqual(locationAssignment(robot.paths[0].targets[0]),{toolId:'default-tool',baseId:'robot-base'});
+ Object.assign(robot.paths[0].targets[1],activeAssignment(robot));
+ const reopened=validateProject(JSON.parse(JSON.stringify(robot)));
+ assert.deepEqual(reopened.frames,robot.frames);
+ const copy=duplicateStudy(reopened,'Copy');
+ assert.deepEqual(copy.frames,reopened.frames);
+ assert.notEqual(copy.mechanismId,reopened.mechanismId);
+ assert.equal(copy.paths[0].targets[1].baseId,base.id);
+ const invalid=structuredClone(robot);invalid.paths[0].targets[1].toolId='missing';
+ assert.throws(()=>validateProject(invalid),/Unknown location tool/);
+ assert.throws(()=>validateFrameConfig({...robot.frames,tools:[tool,{...tool,id:'another'}]}),/names/);
+});
+test('flange-relative TCP and root-relative base compose on a placed robot',()=>{
+ const robot=withFrames(createDemo());
+ const model={...GENERIC,baseMatrix:matrixFromPose({x:900,y:200,z:100,a:40,b:0,c:0}).toArray()};
+ const q=robot.startJoints;
+ const expected=forward(q,0,model).flange.clone().multiply(frameMatrix(tool.pose));
+ const actual=forward(q,toolArgument(robot,tool.id),model);
+ matrixNear(actual.tcp,expected);
+ matrixNear(baseWorldMatrix(robot,model,base.id).multiply(matrixFromPose(tcpInBase(robot,model,base.id,actual.tcp))),actual.tcp);
+ matrixNear(baseInRobot(robot,model,base.id),frameMatrix(base.pose));
+ const solved=inverse(actual.tcp,q,tool.pose,model);
+ assert.equal(solved.ok,true);
+ assert.ok(forward(solved.joints,tool.pose,model).position.distanceTo(actual.position)<1e-7);
+});
+test('PTP traces use assigned TCPs and LIN export uses assigned base',()=>{
+ const robot=withFrames(createDemo());robot.targets=robot.targets.slice(0,2);
+ Object.assign(robot.targets[1],{toolId:tool.id,baseId:base.id});
+ const program=compileProgram(robot);
+ assert.equal(program.segments[0].tool,robot.toolLength);
+ assert.deepEqual(program.segments[1].tool,tool.pose);
+ assert.ok(traceProgram(program,robot.toolLength)[1].at(-1).distanceTo(forward(robot.targets[1].joints,tool.pose,GENERIC).position)<1e-7);
+ robot.targets[1].motion='LIN';robot.targets[1].speed=150;
+ const source=exportKRL(robot).source;
+ assert.match(source,/\$TOOL = \{X 20\.000, Y -10\.000, Z 160\.000, A 15\.000/);
+ assert.match(source,/\$BASE = \{X 350\.000, Y 250\.000, Z 100\.000, A 30\.000/);
+ const expected=tcpInBase(robot,GENERIC,base.id,forward(robot.targets[1].joints,tool.pose,GENERIC).tcp);
+ assert.ok(source.includes('LIN {X '+expected.x.toFixed(3)+', Y '+expected.y.toFixed(3)));
+});
+test('WORLD base exports in robot-root coordinates',()=>{
+ const robot=withFrames(createKukaStudy());
+ robot.robot.baseMatrix=matrixFromPose({x:1000,y:0,z:0,a:0,b:0,c:0}).toArray();
+ robot.targets[0].baseId='world';
+ const source=exportKRL(robot).source;
+ assert.match(source,/\$BASE = \{X -1000\.000, Y 0\.000, Z 0\.000/);
+ assert.match(source,/; Base: Robot base\n\$BASE = \{X 0\.000, Y 0\.000/);
+});
+test('referenced and active frames cannot be removed; frame changes are undoable',()=>{
+ const robot=withFrames(upgradeStudyPaths(createKukaStudy()));
+ robot.paths[0].targets[0].toolId=tool.id;
+ assert.throws(()=>deleteFrame(robot,'tool',tool.id),/referenced by path/);
+ robot.frames.activeBaseId=base.id;
+ assert.throws(()=>deleteFrame(robot,'base',base.id),/another active frame/);
+ robot.frames.activeBaseId='robot-base';
+ const next=deleteFrame(robot,'base',base.id);
+ assert.equal(next.bases.length,0);assert.equal(robot.frames.bases.length,1);
+ const history=new CommandHistory();
+ assert.equal(history.record('delete base',{paths:robot.paths,frames:robot.frames},{paths:robot.paths,frames:next}),true);
+ history.undo(state=>assert.equal(state.frames.bases[0].id,base.id));
+});

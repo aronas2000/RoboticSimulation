@@ -33,7 +33,10 @@ export function forward(joints, toolLength = 160, model = GENERIC) {
     .multiply(new Matrix4().makeRotationZ(degToRad(model.flangeABC[0])))
     .multiply(new Matrix4().makeRotationY(degToRad(model.flangeABC[1])))
     .multiply(new Matrix4().makeRotationX(degToRad(model.flangeABC[2])));
-  const tcp=flange.clone().multiply(new Matrix4().makeTranslation(0,0,toolLength/1000));
+  // Numeric TCPs retain legacy flange-Z behavior; named TCPs use full XYZ/ABC.
+  const tool=typeof toolLength==='number'?new Matrix4().makeTranslation(0,0,toolLength/1000)
+    :matrixFromPose({x:toolLength[0],y:toolLength[1],z:toolLength[2],a:toolLength[3],b:toolLength[4],c:toolLength[5]});
+  const tcp=flange.clone().multiply(tool);
   return {frames,flange,tcp,position:new Vector3().setFromMatrixPosition(tcp)};
 }
 

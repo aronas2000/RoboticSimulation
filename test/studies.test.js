@@ -457,3 +457,28 @@ test('library collections preserve nested and legacy resource membership across 
  assert.equal(pinned.body.resource.version,1);
  assert.equal((await request('/library','GET',undefined,'owner-b')).body.collections.length,2);
 });
+
+
+test('robot-owned frames survive save/reopen and remain independent across instances',async()=>{
+ const {request}=fixture(),resource=ROBOT_RESOURCES[0];
+ const first=createLibraryRobot(resource,[]),second=createLibraryRobot(resource,[first]);
+ const document=upgradeStudyPaths({...createBlankStudy('Frame cell'),version:4,libraryRobots:[first,second]});
+ const [a,b]=document.libraryRobots;
+ const frames=z=>({tools:[{id:'tool-1',name:'Gripper',pose:[0,0,z,0,0,0]}],bases:[{id:'base-1',name:'Fixture',pose:[z,100,0,0,0,0]}],activeToolId:'tool-1',activeBaseId:'base-1'});
+ a.frames=frames(120);b.frames=frames(250);
+ for(const robot of [a,b])robot.paths[0].targets.push({id:'approach',name:'Approach',motion:'PTP',speed:25,joints:[...robot.currentJoints],toolId:'tool-1',baseId:'base-1'});
+ const created=await request('/studies','POST',{document});assert.equal(created.status,201);
+ const path='/studies/'+created.body.study.id;
+ let opened=(await request(path)).body.document;
+ assert.deepEqual(opened.libraryRobots.map(r=>r.frames),[a.frames,b.frames]);
+ opened.libraryRobots[0].frames.tools[0].pose[2]=200;
+ assert.equal((await request(path,'PUT',{document:opened,baseRevision:1})).status,200);
+ opened=(await request(path)).body.document;
+ assert.deepEqual(opened.libraryRobots.map(r=>r.frames.tools[0].pose[2]),[200,250]);
+ const invalid=structuredClone(opened);invalid.libraryRobots[0].frames.tools=[];
+ assert.equal((await request(path,'PUT',{document:invalid,baseRevision:2})).status,400);
+ const copied=duplicateStudy(opened,'Frame copy');
+ assert.notEqual(copied.libraryRobots[0].id,opened.libraryRobots[0].id);
+ assert.deepEqual(copied.libraryRobots.map(r=>r.frames),opened.libraryRobots.map(r=>r.frames));
+ assert.equal((await request('/studies','POST',{document:copied})).status,201);
+});

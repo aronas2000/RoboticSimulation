@@ -2,6 +2,7 @@ import { HOME, JOINTS, MODEL_ID } from './robot.js';
 import { definition, validateDefinition, KR60HA, EMPTY } from './models.js';
 import { MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 import { validatePickReference } from './picking.js';
+import { validateFrameConfig, validateFrameAssignment } from './frames.js';
 
 export const MAX_ROBOT_PATHS = 32;
 export const MAX_ROBOT_TARGETS = 500;
@@ -35,7 +36,7 @@ export function validateJoints(joints, model = {joints:JOINTS}) {
   return [...joints];
 }
 
-function validatePathMotion(input, model) {
+function validatePathMotion(input, model, frames) {
   if (!Array.isArray(input.targets) || input.targets.length > MAX_ROBOT_TARGETS) throw new Error(`A robot supports up to ${MAX_ROBOT_TARGETS} locations.`);
   const ids = new Set();
   const targets = input.targets.map(target => {
@@ -45,12 +46,12 @@ function validatePathMotion(input, model) {
     if (!['PTP', 'LIN'].includes(target.motion)) throw new Error('Supported motions are PTP and LIN.');
     const max = target.motion === 'PTP' ? 100 : 2000;
     if (typeof target.speed !== 'number' || !Number.isFinite(target.speed) || target.speed < 1 || target.speed > max) throw new Error(`Invalid speed for ${target.name}.`);
-    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model) };
+    return { id: target.id, name: target.name, motion: target.motion, speed: target.speed, joints: validateJoints(target.joints, model), ...validateFrameAssignment(target, frames) };
   });
   return { startJoints: validateJoints(input.startJoints, model), targets };
 }
 
-function validatePaths(paths, model) {
+function validatePaths(paths, model, frames) {
   const minimum = model.joints.length ? 1 : 0;
   const maximum = model.joints.length ? MAX_ROBOT_PATHS : 0;
   if (!Array.isArray(paths) || paths.length < minimum || paths.length > maximum) throw new Error('Invalid number of paths for the mechanism.');
@@ -65,7 +66,7 @@ function validatePaths(paths, model) {
     if (names.has(key)) throw new Error('Path names must be unique within a robot.');
     ids.add(path.id);
     names.add(key);
-    const motion = validatePathMotion(path, model);
+    const motion = validatePathMotion(path, model, frames);
     targetCount += motion.targets.length;
     if (targetCount > MAX_ROBOT_TARGETS) throw new Error(`A robot supports up to ${MAX_ROBOT_TARGETS} locations.`);
     return { id: path.id, name, ...motion };
@@ -76,10 +77,12 @@ function validateMotion(input, model, hasPaths) {
   if (typeof input.toolLength !== 'number' || !Number.isFinite(input.toolLength) || input.toolLength < 0 || input.toolLength > 500) throw new Error('Tool length must be between 0 and 500 mm.');
   if (hasPaths && (input.targets !== undefined || input.startJoints !== undefined)) throw new Error('Use named paths for Study version 5.');
   if (!hasPaths && input.paths !== undefined) throw new Error('Named paths require Study version 5.');
+  const frames=validateFrameConfig(input.frames,model.joints.length>0);
   return {
     toolLength: input.toolLength,
     currentJoints: validateJoints(input.currentJoints, model),
-    ...(hasPaths ? { paths: validatePaths(input.paths, model) } : validatePathMotion(input, model)),
+    ...(frames?{frames}:{}),
+    ...(hasPaths ? { paths: validatePaths(input.paths, model, frames) } : validatePathMotion(input, model, frames)),
   };
 }
 

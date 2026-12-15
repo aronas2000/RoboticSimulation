@@ -89,7 +89,8 @@ export class CommandHistory {
   get undoLabel() { return this.past.at(-1)?.label; }
   get redoLabel() { return this.future.at(-1)?.label; }
   record(label, before, after) {
-    if (JSON.stringify(before.paths) === JSON.stringify(after.paths)) return false;
+    const owned=state=>[state.paths,state.frames,state.toolLength];
+    if (JSON.stringify(owned(before)) === JSON.stringify(owned(after))) return false;
     this.past.push({ label, before: structuredClone(before), after: structuredClone(after) });
     if (this.past.length > this.limit) this.past.shift();
     this.future = [];
