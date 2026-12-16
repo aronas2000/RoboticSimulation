@@ -1,4 +1,5 @@
 import { createBlankStudy, upgradeProject, validateJoints } from '../src/project.js';
+import { handleMcMaster } from './mcmaster.js';
 import { isPrivateResourceId, isResourceVersion, libraryResourceKey, MAX_LIBRARY_ROBOTS, robotResource } from '../src/library.js';
 
 const MAX_DOCUMENT=1500*1024,MAX_ASSET=100*1024*1024;
@@ -280,6 +281,7 @@ async function api(request,env){
  if(!['GET','HEAD'].includes(request.method)){
   const origin=request.headers.get('origin');if(origin&&origin!==url.origin)fail(403,'This request must come from the application.');
  }
+ if(path.startsWith('/api/mcmaster/'))return handleMcMaster(request,env,owner,{json,fail,readJSON,listCollections,timestamp});
  if(path==='/api/library'||path.startsWith('/api/library/'))return libraryApi(request,db,owner,path);
  const assetMatch=path.match(/^\/api\/assets\/([a-f0-9]{64})$/);
  if(assetMatch){
