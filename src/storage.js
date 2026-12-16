@@ -1,4 +1,5 @@
 import { upgradeProject, validateProject } from './project.js';
+import {cadFormat, MAX_MCMASTER_CAD_BYTES} from './mcmaster.js';
 import { fromBase64, toBase64 } from './geometry.js';
 import { isPrivateResourceId, isResourceVersion, libraryResourceKey, MAX_LIBRARY_ROBOTS, robotResource } from './library.js';
 
@@ -15,6 +16,19 @@ export class StudyStore {
   return robotResource(id,version);
  };
  async libraryCatalog(){return (await this.request('/library')).json();}
+ async listMcMasterParts(){return (await (await this.request('/mcmaster/parts')).json());}
+ async uploadMcMasterCad(file){
+  cadFormat(file?.name);
+  if(!file?.size||file.size>MAX_MCMASTER_CAD_BYTES)throw new StudyError('CAD file must be between 1 byte and 50 MB.');
+  const bytes=await file.arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+   value=>value.toString(16).padStart(2,'0')).join('');
+  await this.request('/mcmaster/assets/'+hash,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:bytes});
+  return {hash,bytes:file.size};
+ }
+ async createMcMasterPart(fields){return (await (await this.request('/mcmaster/parts',{method:'POST',body:JSON.stringify(fields)})).json()).part;}
+ async updateMcMasterPart(id,fields){await this.request('/mcmaster/parts/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(fields)});}
+ async deleteMcMasterPart(id){await this.request('/mcmaster/parts/'+encodeURIComponent(id),{method:'DELETE'});}
  async saveLibraryCollection(name,{id,parentId}={}){
   const response=await this.request('/library/collections',{
    method:id?'PATCH':'POST',body:JSON.stringify({name,id,parentId}),

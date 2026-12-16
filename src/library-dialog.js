@@ -1,4 +1,5 @@
 import './library.css';
+import { McMasterDialog } from './mcmaster-dialog.js';
 import { libraryThumbnail } from './library-thumbnail.js';
 import { importGeometry } from './geometry.js';
 import { isPrivateResourceId, libraryResourceKey, ROBOT_RESOURCES } from './library.js';
@@ -19,6 +20,7 @@ export class LibraryDialog {
     Object.assign(this, { store, insert, update });
     this.dialog = $('global-libraries-dialog');
     this.list = $('library-resource-list');
+    this.mcmaster = new McMasterDialog(store);
     this.rows = builtIn;
     this.resource = this.selected = null;
     $('library-search').oninput = () => this.renderList(this.selectedKey);
@@ -137,6 +139,7 @@ export class LibraryDialog {
     $('library-archived-label').hidden = Boolean(target);
     $('library-management').hidden = Boolean(target);
     $('import-library-jt').hidden = Boolean(target);
+    $('import-from-mcmaster').hidden = Boolean(target);
     $('library-title').textContent = target ? 'Update resource version' : 'Global Libraries';
     $('insert-library-robot').textContent = target ? 'Update pinned version' : 'Insert into Study';
     $('library-status').textContent = '';
